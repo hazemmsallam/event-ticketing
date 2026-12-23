@@ -1,5 +1,7 @@
 package com.eventticketing.catalog.service;
 
+import com.eventticketing.catalog.domain.Event;
+import com.eventticketing.catalog.domain.EventStatus;
 import com.eventticketing.catalog.domain.Hall;
 import com.eventticketing.catalog.domain.LayoutObject;
 import com.eventticketing.catalog.domain.LayoutObjectType;
@@ -10,14 +12,13 @@ import com.eventticketing.catalog.domain.SectionBookingMode;
 import com.eventticketing.catalog.domain.SectionShape;
 import com.eventticketing.catalog.domain.TableShape;
 import com.eventticketing.catalog.dto.CreateHallRequest;
+import com.eventticketing.catalog.dto.CreateHallLayoutRequest;
+import com.eventticketing.catalog.dto.HallLayoutResponse;
 import com.eventticketing.catalog.dto.HallResponse;
 import com.eventticketing.catalog.dto.HallSummaryResponse;
 import com.eventticketing.catalog.dto.LayoutObjectItem;
-import com.eventticketing.catalog.dto.LayoutObjectResponse;
 import com.eventticketing.catalog.dto.PointItem;
-import com.eventticketing.catalog.dto.SeatResponse;
 import com.eventticketing.catalog.dto.SectionItem;
-import com.eventticketing.catalog.dto.SectionResponse;
 import com.eventticketing.catalog.dto.ShapeBox;
 import com.eventticketing.catalog.dto.SeatEditItem;
 import com.eventticketing.catalog.dto.SeatLayoutItem;
@@ -25,16 +26,22 @@ import com.eventticketing.catalog.dto.UpdateHallRequest;
 import com.eventticketing.catalog.dto.UpdateHallSeatsRequest;
 import com.eventticketing.catalog.dto.UpdateSeatLayoutRequest;
 import com.eventticketing.catalog.repository.EventPricingRepository;
+import com.eventticketing.catalog.repository.EventRepository;
 import com.eventticketing.catalog.repository.HallRepository;
 import com.eventticketing.common.exception.BusinessRuleException;
+import com.eventticketing.common.exception.ConflictException;
 import com.eventticketing.common.exception.ResourceNotFoundException;
 import com.eventticketing.reservation.repository.BookingRepository;
 import com.eventticketing.reservation.repository.BookingSeatRepository;
+import com.eventticketing.reservation.repository.SeatTicketStockRepository;
+import com.eventticketing.reservation.config.ReservationProperties;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -43,6 +50,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -53,12 +61,21 @@ public class HallService {
 	private final BookingSeatRepository bookingSeatRepository;
 	private final BookingRepository bookingRepository;
 	private final EventPricingRepository eventPricingRepository;
+	private final SeatTicketStockRepository ticketStock;
+	private final EventRepository events;
+	private final Clock clock;
+	private final ReservationProperties policy;
 
 	@PersistenceContext
 	private EntityManager entityManager;
 
 	public HallService(HallRepository hallRepository, BookingSeatRepository bookingSeatRepository,
-			BookingRepository bookingRepository, EventPricingRepository eventPricingRepository) {
+			BookingRepository bookingRepository, EventPricingRepository eventPricingRepository,
+			SeatTicketStockRepository ticketStock, EventRepository events, Clock clock, ReservationProperties policy) {
+		this.policy = policy;
+		this.ticketStock = ticketStock;
+		this.events = events;
+		this.clock = clock;
 		this.hallRepository = hallRepository;
 		this.bookingSeatRepository = bookingSeatRepository;
 		this.bookingRepository = bookingRepository;
@@ -83,7 +100,7 @@ public class HallService {
 		}
 
 		Hall saved = hallRepository.save(hall);
-		return toResponse(saved);
+		return HallResponse.from(saved);
 	}
 
 	private void populateSeatedHall(Hall hall, CreateHallRequest request) {
@@ -94,18 +111,13 @@ public class HallService {
 				: SeatNumberingScheme.ALPHA_ROW_NUMERIC_SEAT;
 		hall.setNumberingScheme(scheme);
 
-		// Rows/columns are optional. When omitted we create an empty seated hall
-		// with just the default section, and the admin lays sections and seats
-		// out visually in the hall editor.
+		// A blank room has no full-canvas section blocking the first custom zone.
 		if (rows == null || rows < 1 || cols == null || cols < 1) {
 			hall.setLayoutWidth(defaultLayoutWidth(16));
 			hall.setLayoutHeight(defaultLayoutHeight(10));
-			addDefaultSection(hall, SectionBookingMode.SEATED, null);
 			return;
 		}
 
-		hall.setNumRows(rows);
-		hall.setNumColumns(cols);
 		hall.setCapacity(rows * cols);
 		hall.setLayoutWidth(defaultLayoutWidth(cols));
 		hall.setLayoutHeight(defaultLayoutHeight(rows));
@@ -149,19 +161,20 @@ public class HallService {
 
 	@Transactional
 	public HallResponse update(Long id, UpdateHallRequest request) {
-		Hall hall = getEntity(id);
+		Hall hall = lockLayout(venueId(id));
 		hall.setName(request.name());
 		hall.setAddress(request.address());
-		return toResponse(hall);
+		return HallResponse.from(hall);
 	}
 
 	@Transactional
 	public HallResponse updateLayout(Long id, UpdateSeatLayoutRequest request) {
-		Hall hall = getEntity(id);
+		Hall hall = lockLayout(id);
 		if (!hall.isSeated()) {
 			throw new BusinessRuleException("Only seated halls have a seat layout.");
 		}
 
+		StageOutline.validate(hall.getStagePoints(), request.layoutWidth(), request.layoutHeight());
 		hall.setLayoutWidth(request.layoutWidth());
 		hall.setLayoutHeight(request.layoutHeight());
 
@@ -184,63 +197,131 @@ public class HallService {
 			seat.setLayoutHeight(item.layoutHeight());
 			seat.setSectionName(normalizeSectionName(item.sectionName()));
 		}
-		return toResponse(hall);
+		HallStands.validate(hall);
+		return HallResponse.from(hall);
 	}
 
 	/**
 	 * Reconciles a seated hall against the full desired seat set: updates seats
 	 * sent with an id, creates those sent without one, and deletes existing seats
-	 * left out of the request. Seats that have bookings cannot be deleted.
+	 * left out of the request. Bookings and imported tickets protect the seat
+	 * identity while still allowing adjustments to its position.
 	 * Recomputes rows/columns/capacity afterwards.
 	 */
-	@Transactional
+	@Transactional(isolation = Isolation.READ_COMMITTED)
 	public HallResponse updateSeats(Long id, UpdateHallSeatsRequest request) {
-		Hall hall = getEntity(id);
+		// Serialize changes to existing seat numbers with new bookings. Take
+		// event locks before the hall lock, in the same order as ticket imports.
+		var reductions = admissionReductions(id, request.sections());
+		boolean editsExistingSeats = request.seats().stream().anyMatch(item -> item.id() != null);
+		boolean submitsTables = request.layoutObjects() != null
+				&& request.layoutObjects().stream().anyMatch(item -> item.objectType() == null
+						|| item.objectType() == LayoutObjectType.TABLE || item.tableKey() != null);
+		boolean lockEvents = !reductions.isEmpty() || editsExistingSeats || submitsTables
+				|| (request.stands() != null && !request.stands().isEmpty())
+				|| request.seats().stream().anyMatch(item -> item.standKey() != null && !item.standKey().isEmpty())
+				|| hallRepository.countTables(id) > 0;
+		var affected = lockEvents ? events.findByHallForUpdate(id) : List.<Event>of();
+		Hall hall = hallRepository.findByIdForUpdate(id)
+				.orElseThrow(() -> ResourceNotFoundException.of("Hall", id));
+		Set<Long> assigned = ticketStock.protectedSeatIds(id);
 		if (!hall.isSeated()) {
 			throw new BusinessRuleException("Only seated halls have a seat layout.");
+		}
+		var previousTables = HallTables.snapshot(hall);
+		// Read occupancy before mutating managed objects. A later query could auto-flush
+		// a table deletion while overrides or imported table passes still reference it.
+		boolean hasTables = submitsTables || !previousTables.isEmpty()
+				|| hall.getLayoutObjects().stream().anyMatch(o -> o.getObjectType() == LayoutObjectType.TABLE);
+		if (hasTables && !lockEvents) {
+			throw new ConflictException("Tables changed while saving. Reload the layout and try again.");
+		}
+		var guarded = hasTables ? affected.stream().filter(this::usesTableLayout).toList() : List.<Event>of();
+		var tableGuard = guarded.isEmpty() ? null : new TableEditGuard(hall, guarded, bookingRepository,
+				bookingSeatRepository, ticketStock, assigned, policy, clock.instant());
+		if (request.sections() != null) {
+			validateSections(hall, request, reductions, affected.stream().map(Event::getId).toList());
+		}
+		// Empty requests cannot erase a populated room. A deliberate conversion
+		// to capacity-only terraces or chairless tables still runs all seat protection checks.
+		if (request.seats().isEmpty() && !hall.getSeats().isEmpty() && !replacesWithTerraces(hall, request.sections())
+				&& !HallTables.explicitChairlessTable(request.layoutObjects(), previousTables)) {
+			throw new BusinessRuleException("An empty layout cannot replace existing seats.");
+		}
+		if (request.seats().isEmpty() && request.sections() != null
+				&& request.sections().stream().noneMatch(item -> item.bookingMode() == SectionBookingMode.GENERAL_ADMISSION)
+				&& hall.getSections().stream().anyMatch(section -> TieredSeating.isTerrace(section.getTiering()))) {
+			throw new BusinessRuleException("An empty layout cannot replace existing terraces.");
 		}
 
 		int canvasWidth = request.layoutWidth();
 		int canvasHeight = request.layoutHeight();
+		List<PointItem> stage = request.stagePoints() == null ? hall.getStagePoints() : request.stagePoints();
+		StageOutline.validate(stage, canvasWidth, canvasHeight);
+		if (request.stands() != null) {
+			hall.setStands(new ArrayList<>(request.stands()));
+		}
+		if (request.venueStyle() != null) {
+			hall.setVenueStyle(request.venueStyle());
+		}
+		if (request.stagePoints() != null) {
+			hall.setStagePoints(stage.isEmpty() ? null : new ArrayList<>(stage));
+		}
 		hall.setLayoutWidth(canvasWidth);
 		hall.setLayoutHeight(canvasHeight);
 
 		Map<Long, Seat> existingById = hall.getSeats().stream()
 				.collect(Collectors.toMap(Seat::getId, Function.identity()));
 
-		// Validate the request as a whole (unique labels, geometry) before mutating
-		// anything.
-		Set<String> labels = new HashSet<>();
+		// Check every identity before releasing any labels for a swap.
+		Set<String> labels = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+		Set<Long> keptIds = new HashSet<>();
+		List<Long> renumbered = new ArrayList<>();
 		for (SeatEditItem item : request.seats()) {
 			String label = item.label().trim();
 			if (!labels.add(label)) {
 				throw new BusinessRuleException("Duplicate seat label: " + label + ".");
 			}
-			if (item.id() != null && !existingById.containsKey(item.id())) {
-				throw ResourceNotFoundException.of("Seat", item.id());
+			if (!SeatEditItem.validAssignment(item.assignmentBlock(), item.assignmentPosition())) {
+				throw new BusinessRuleException("Seat " + label
+						+ " requires a block and position from 1 to 5000, or 0 for both to reset.");
+			}
+			if (item.id() != null) {
+				Seat old = existingById.get(item.id());
+				if (old == null) throw ResourceNotFoundException.of("Seat", item.id());
+				if (!keptIds.add(item.id())) throw new BusinessRuleException("Duplicate seat ID.");
+				if (!old.getLabel().equals(label) || !old.getRowLabel().equals(item.rowLabel().trim())
+						|| old.getRowIndex() != item.rowIndex() || old.getSeatNumber() != item.seatNumber()) {
+					if (assigned.contains(item.id())) {
+						throw new BusinessRuleException("Cannot rename or renumber seat " + old.getLabel()
+								+ " with an imported ticket.");
+					}
+					renumbered.add(item.id());
+				}
 			}
 			validateSeatGeometry(item.layoutX(), item.layoutY(), item.layoutWidth(), item.layoutHeight(),
 					item.rotationDegrees(), canvasWidth, canvasHeight);
 		}
+		rejectBookedSeats(renumbered, existingById, "rename or renumber");
 
 		// Delete existing seats not referenced by the request (blocked if they have
 		// bookings).
-		Set<Long> keptIds = request.seats().stream().map(SeatEditItem::id).filter(Objects::nonNull)
-				.collect(Collectors.toSet());
 		List<Long> toDelete = existingById.keySet().stream().filter(existingId -> !keptIds.contains(existingId))
 				.toList();
 		if (!toDelete.isEmpty()) {
-			List<Long> booked = bookingSeatRepository.findBookedSeatIds(toDelete);
-			if (!booked.isEmpty()) {
-				String labelsWithBookings = booked.stream().map(existingById::get).map(Seat::getLabel).sorted()
-						.collect(Collectors.joining(", "));
-				throw new BusinessRuleException("Cannot delete seats that have bookings: " + labelsWithBookings + ".");
+			if (toDelete.stream().anyMatch(assigned::contains)) {
+				throw new BusinessRuleException("Cannot delete seats with imported tickets.");
 			}
+			rejectBookedSeats(toDelete, existingById, "delete");
 			hall.getSeats().removeIf(seat -> toDelete.contains(seat.getId()));
 			// Flush the deletes so freed labels can be reused by inserts below (unique
 			// index).
 			entityManager.flush();
 		}
+
+		// Reversing a numbered row can exchange labels between two saved seats.
+		// Free reused labels first, without changing seat IDs or ticket links.
+		releaseReusedSeatLabels(request.seats(), existingById, labels);
 
 		// Apply updates and creates.
 		Map<Seat, String> seatSectionKeys = new LinkedHashMap<>();
@@ -256,6 +337,17 @@ public class HallService {
 			seat.setRowLabel(item.rowLabel().trim());
 			seat.setRowIndex(item.rowIndex());
 			seat.setSeatNumber(item.seatNumber());
+			if (item.tableKey() != null) {
+				seat.setTableKey(item.tableKey().isEmpty() ? null : item.tableKey());
+			}
+			if (item.standKey() != null) {
+				seat.setStandKey(item.standKey().isEmpty() ? null : item.standKey());
+			}
+			if (item.assignmentBlock() != null) {
+				boolean reset = item.assignmentBlock() == 0;
+				seat.setAssignmentBlock(reset ? null : item.assignmentBlock());
+				seat.setAssignmentPosition(reset ? null : item.assignmentPosition());
+			}
 			seat.setLayoutX(item.layoutX());
 			seat.setLayoutY(item.layoutY());
 			seat.setRotationDegrees(item.rotationDegrees());
@@ -265,15 +357,8 @@ public class HallService {
 			seatSectionKeys.put(seat, item.sectionKey());
 		}
 
-		// Reconcile non-bookable layout objects. null = leave them untouched;
-		// a list
-		// (possibly empty) is the full desired set. Objects never affect capacity or
-		// bookings.
-		if (request.layoutObjects() != null) {
-			reconcileLayoutObjects(hall, request.layoutObjects(), canvasWidth, canvasHeight);
-		}
-
 		// Resolve explicit section keys after both saved and new sections are available.
+		Map<String, Section> sectionsByKey = Map.of();
 		if (request.sections() != null) {
             Map<Long, Long> originalSectionIds = new HashMap<>();
             for (Seat seat : hall.getSeats()) {
@@ -281,7 +366,7 @@ public class HallService {
                     originalSectionIds.put(seat.getId(), seat.getSection() == null ? null : seat.getSection().getId());
                 }
             }
-			Map<String, Section> sectionsByKey = reconcileSections(hall, request.sections());
+			sectionsByKey = reconcileSections(hall, request.sections());
 			assignSeatsToSections(hall, seatSectionKeys, sectionsByKey);
             List<Long> reassignedSeats = hall.getSeats().stream()
                     .filter(seat -> originalSectionIds.containsKey(seat.getId()))
@@ -293,16 +378,161 @@ public class HallService {
                     })
                     .map(Seat::getId)
                     .toList();
+            if (reassignedSeats.stream().anyMatch(assigned::contains)) {
+                throw new BusinessRuleException("Cannot change the section of a seat with an imported ticket.");
+            }
             if (!reassignedSeats.isEmpty() && !bookingSeatRepository.findBookedSeatIds(reassignedSeats).isEmpty()) {
                 throw new BusinessRuleException("Cannot change the section of a seat that has bookings.");
             }
 		}
-		recomputeGridStats(hall);
+		if (request.layoutObjects() != null) {
+			reconcileLayoutObjects(hall, request.layoutObjects(), sectionsByKey, canvasWidth, canvasHeight);
+		}
+		HallStands.validate(hall);
+		HallStands.checkLivePrices(hall, affected);
+		long chairlessPlaces = HallTables.validate(hall, previousTables, request.layoutObjects());
+		validateAssignmentPositions(hall);
+		recomputeGridStats(hall, chairlessPlaces);
+		if (tableGuard != null) {
+			tableGuard.check(hall, previousTables, Boolean.TRUE.equals(request.confirmTableChanges()));
+		}
+		if (hasTables) affected.forEach(event -> event.setMaxCapacity(hall.getCapacity()));
 
 		// Flush so newly created seats/objects/sections receive their IDs before
 		// mapping to response.
 		entityManager.flush();
-		return toResponse(hall);
+		return HallResponse.from(hall);
+	}
+
+	private boolean usesTableLayout(Event event) {
+		return event.getStatus() != EventStatus.DRAFT || event.isExternalSeatTickets()
+				|| !event.getTableOverrides().isEmpty() || bookingRepository.sumConfirmedQuantity(event.getId()) > 0
+				|| bookingRepository.sumReservedQuantity(event.getId(), clock.instant()) > 0;
+	}
+
+	// Check the final state under the hall lock so positions can be swapped in
+	// one edit. Two new sections may share a name and both still have null IDs.
+	private static void validateAssignmentPositions(Hall hall) {
+		record Slot(Section section, String standKey, int rowIndex, String rowLabel, int block, int position) {}
+		Set<Slot> used = new HashSet<>();
+		for (Seat seat : hall.getSeats()) {
+			if (seat.getAssignmentBlock() == null || seat.getSection() == null) continue;
+			// A physical row spans price zones. Legacy rows remain local to their section.
+			var slot = new Slot(seat.getStandKey() == null ? seat.getSection() : null, seat.getStandKey(),
+					seat.getRowIndex(), seat.getRowLabel(),
+					seat.getAssignmentBlock(), seat.getAssignmentPosition());
+			if (!used.add(slot)) {
+				throw new BusinessRuleException("Duplicate assignment position " + slot.position()
+						+ " in block " + slot.block() + " of row " + slot.rowLabel() + " at seat " + seat.getLabel() + ".");
+			}
+		}
+	}
+
+	private void rejectBookedSeats(List<Long> ids, Map<Long, Seat> existing, String action) {
+		if (ids.isEmpty()) return;
+		List<Long> booked = bookingSeatRepository.findBookedSeatIds(ids);
+		if (booked.isEmpty()) return;
+		String labels = booked.stream().map(existing::get).map(Seat::getLabel).sorted()
+				.collect(Collectors.joining(", "));
+		throw new BusinessRuleException("Cannot " + action + " seats that have bookings: " + labels + ".");
+	}
+
+	private static boolean reducesAdmission(SectionItem item, Integer oldCapacity) {
+		return item.bookingMode() == SectionBookingMode.SEATED
+				|| oldCapacity != null && item.capacity() != null && item.capacity() < oldCapacity;
+	}
+
+	private Set<Long> admissionReductions(Long hallId, List<SectionItem> items) {
+		if (items == null) return Set.of();
+		Map<Long, SectionItem> retained = new HashMap<>();
+		for (var item : items) {
+			if (item == null) throw new BusinessRuleException("Missing section.");
+			if (item.id() != null && retained.put(item.id(), item) != null) {
+				throw new BusinessRuleException("Duplicate section ID.");
+			}
+		}
+		if (retained.isEmpty()) return Set.of();
+		Set<Long> reductions = new HashSet<>();
+		for (var section : hallRepository.findGaCapacities(hallId)) {
+			var item = retained.get(section.getId());
+			if (item != null && reducesAdmission(item, section.getCapacity())) reductions.add(item.id());
+		}
+		return reductions;
+	}
+
+	private void validateSections(Hall hall, UpdateHallSeatsRequest request, Set<Long> reductions, List<Long> affected) {
+		var existing = hall.getSections().stream().collect(Collectors.toMap(Section::getId, Function.identity()));
+		var now = clock.instant();
+		for (var item : request.sections()) {
+			var old = existing.get(item.id());
+			if (item.id() != null && old == null) throw ResourceNotFoundException.of("Section", item.id());
+			if (item.bookingMode() == SectionBookingMode.GENERAL_ADMISSION
+					&& (item.capacity() == null || item.capacity() < 1)) {
+				throw new BusinessRuleException("A general-admission section requires a capacity of at least 1.");
+			}
+			TieredSeating.validate(item.bookingMode(), item.tiering());
+			if (TieredSeating.isTerrace(item.tiering())) {
+				var points = item.points();
+				if (points == null || points.size() < 3 || points.stream().anyMatch(p -> p == null
+						|| !Double.isFinite(p.x()) || !Double.isFinite(p.y()) || p.x() < 0 || p.y() < 0
+						|| p.x() > request.layoutWidth() || p.y() > request.layoutHeight())
+						|| SectionGeometry.area(points) < 1 || SectionGeometry.sectionArea(points).isEmpty()) {
+					throw new BusinessRuleException("Draw a terrace boundary inside the hall.");
+				}
+			}
+			if (old == null || old.getBookingMode() != SectionBookingMode.GENERAL_ADMISSION
+					|| !reducesAdmission(item, old.getCapacity())) continue;
+			if (!reductions.contains(item.id())) {
+				throw new ConflictException("Section capacity changed. Reopen the hall and try again.");
+			}
+			int capacity = item.bookingMode() == SectionBookingMode.SEATED ? 0 : item.capacity();
+			for (Long eventId : affected) {
+				long occupied = bookingRepository.sumConfirmedQuantityBySection(eventId, item.id())
+						+ bookingRepository.sumReservedQuantityBySection(eventId, item.id(), now);
+				if (capacity < occupied) {
+					throw new BusinessRuleException("Section " + old.getName() + " has " + occupied
+							+ " booked or held tickets for event " + eventId + ".");
+				}
+			}
+		}
+	}
+
+	private static boolean replacesWithTerraces(Hall hall, List<SectionItem> items) {
+		if (items == null || items.isEmpty() || items.stream().anyMatch(item -> !TieredSeating.isTerrace(item.tiering()))) {
+			return false;
+		}
+		// Merely resubmitting existing GA bands with the seated sections missing
+		// is insufficient evidence that every chair should be removed.
+		var previous = hall.getSections().stream().filter(s -> TieredSeating.isTerrace(s.getTiering()))
+				.map(Section::getId).collect(Collectors.toSet());
+		return items.stream().anyMatch(item -> item.id() == null || !previous.contains(item.id()));
+	}
+
+	private void releaseReusedSeatLabels(List<SeatEditItem> items, Map<Long, Seat> existing, Set<String> requested) {
+		if (existing.isEmpty()) return;
+		Set<String> reserved = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+		reserved.addAll(requested);
+		List<Seat> moving = new ArrayList<>();
+		for (SeatEditItem item : items) {
+			Seat seat = item.id() == null ? null : existing.get(item.id());
+			if (seat != null && !item.label().trim().equalsIgnoreCase(seat.getLabel())
+					&& reserved.contains(seat.getLabel())) {
+				moving.add(seat);
+			}
+		}
+		if (moving.isEmpty()) return;
+		existing.values().forEach(seat -> reserved.add(seat.getLabel()));
+		int n = 0;
+		for (Seat seat : moving) {
+			String temporary;
+			do {
+				temporary = "~" + ++n;
+			} while (!reserved.add(temporary));
+			seat.setLabel(temporary);
+		}
+		// MySQL checks uq_seat_hall_label per statement. This flush stays
+		// inside the same locked transaction as the final names.
+		entityManager.flush();
 	}
 
 	/**
@@ -314,16 +544,6 @@ public class HallService {
 		Map<String, Section> sectionsByKey = new HashMap<>();
 		Map<Long, Section> existingById = hall.getSections().stream()
 				.collect(Collectors.toMap(Section::getId, Function.identity()));
-
-		for (SectionItem item : items) {
-			if (item.id() != null && !existingById.containsKey(item.id())) {
-				throw ResourceNotFoundException.of("Section", item.id());
-			}
-			if (item.bookingMode() == SectionBookingMode.GENERAL_ADMISSION
-					&& (item.capacity() == null || item.capacity() < 1)) {
-				throw new BusinessRuleException("A general-admission section requires a capacity of at least 1.");
-			}
-		}
 
 		Set<Long> keptIds = items.stream().map(SectionItem::id).filter(Objects::nonNull).collect(Collectors.toSet());
 		// Everything that references a section must be resolved before it can be deleted, or the
@@ -346,6 +566,12 @@ public class HallService {
 					seat.setSection(null);
 				}
 			}
+			// Rebind tables below. A retained table without a valid new section fails validation.
+			for (LayoutObject obj : hall.getLayoutObjects()) {
+				if (obj.getSection() != null && removedIds.contains(obj.getSection().getId())) {
+					obj.setSection(null);
+				}
+			}
 			eventPricingRepository.deleteBySectionIdIn(removedIds);
 			eventPricingRepository.flush();
 		}
@@ -364,6 +590,7 @@ public class HallService {
 			section.setCapacity(item.bookingMode() == SectionBookingMode.GENERAL_ADMISSION ? item.capacity() : null);
 			section.setShapeKind(item.shapeKind());
 			section.setColor(item.color());
+			section.setTiering(TieredSeating.reconcile(item.bookingMode(), section.getTiering(), item.tiering()));
 			if (item.serviceFeePerTicket() != null) {
 				section.setServiceFeePerTicket(item.serviceFeePerTicket());
 			}
@@ -435,13 +662,17 @@ public class HallService {
 				if (!sectionKey.isEmpty() && (section == null || section.getBookingMode() != SectionBookingMode.SEATED)) {
 					throw new BusinessRuleException("Seat " + seat.getLabel() + " must reference a seated section in this hall.");
 				}
-				if (section != null && !SectionGeometry.containsSeat(section.getPoints(), lx, ly, lw, lh, seat.getRotationDegrees())) {
+				// Stand geometry is checked separately, including seats saved by older editors.
+				if (section != null && seat.getStandKey() == null
+						&& !SectionGeometry.containsSeat(section.getPoints(), lx, ly, lw, lh, seat.getRotationDegrees())) {
 					throw new BusinessRuleException("Seat " + seat.getLabel() + " is outside section " + section.getName() + ".");
 				}
 				seat.setSection(section);
 				seat.setSectionName(section == null ? null : section.getName());
 				continue;
 			}
+			// Sales zones on a stand have no boundary to infer from. Keep the existing reference.
+			if (seat.getStandKey() != null) continue;
 			Section match = null;
 			double matchArea = Double.POSITIVE_INFINITY;
 			for (int i = 0; i < seated.size(); i++) {
@@ -458,26 +689,24 @@ public class HallService {
 		}
 	}
 
-	/**
-	 * Reconciles the hall's non-bookable layout objects against the full desired
-	 * set: updates those sent with an id, creates those without one, and deletes
-	 * existing objects left out. Unlike seats, objects are never bookable, so
-	 * deletion is unconditional.
-	 */
-	private void reconcileLayoutObjects(Hall hall, List<LayoutObjectItem> items, int canvasWidth, int canvasHeight) {
+	/** Full desired set. Validate table identities and membership before the final flush. */
+	private void reconcileLayoutObjects(Hall hall, List<LayoutObjectItem> items, Map<String, Section> sectionsByKey,
+			int canvasWidth, int canvasHeight) {
 		Map<Long, LayoutObject> existingById = hall.getLayoutObjects().stream()
 				.collect(Collectors.toMap(LayoutObject::getId, Function.identity()));
 
 		// Validate the whole request before mutating anything.
+		Set<Long> keptIds = new HashSet<>();
 		for (LayoutObjectItem item : items) {
 			if (item.id() != null && !existingById.containsKey(item.id())) {
 				throw ResourceNotFoundException.of("LayoutObject", item.id());
 			}
+			if (item.id() != null && !keptIds.add(item.id())) {
+				throw new BusinessRuleException("Duplicate layout object ID.");
+			}
 			validateLayoutObject(item, canvasWidth, canvasHeight);
 		}
 
-		Set<Long> keptIds = items.stream().map(LayoutObjectItem::id).filter(Objects::nonNull)
-				.collect(Collectors.toSet());
 		hall.getLayoutObjects().removeIf(obj -> !keptIds.contains(obj.getId()));
 
 		for (LayoutObjectItem item : items) {
@@ -496,11 +725,12 @@ public class HallService {
 			obj.setLayoutX(item.layoutX());
 			obj.setLayoutY(item.layoutY());
 			obj.setLayoutZ(item.layoutZ());
-			obj.setShape(objectType == LayoutObjectType.SCREEN ? TableShape.RECTANGLE : item.shape());
+			obj.setShape(item.shape());
 			obj.setRotationDegrees(item.rotationDegrees());
 			obj.setLayoutWidth(item.layoutWidth());
 			obj.setLayoutDepth(item.layoutDepth());
 			obj.setObjectHeight(item.objectHeight());
+			HallTables.configure(obj, item, sectionsByKey);
 		}
 	}
 
@@ -509,8 +739,8 @@ public class HallService {
 		if (item.shape() == null) {
 			throw new BusinessRuleException("A layout object requires a shape.");
 		}
-		if (type == LayoutObjectType.SCREEN && item.shape() != TableShape.RECTANGLE) {
-			throw new BusinessRuleException("A screen must use a rectangular footprint.");
+		if (type != LayoutObjectType.TABLE && item.shape() != TableShape.RECTANGLE) {
+			throw new BusinessRuleException("Screens, entrances and gates must use a rectangular footprint.");
 		}
 		if (item.layoutX() < 0 || item.layoutY() < 0) {
 			throw new BusinessRuleException("Layout object coordinates cannot be negative.");
@@ -537,19 +767,18 @@ public class HallService {
 		return normalized;
 	}
 
-	private void recomputeGridStats(Hall hall) {
+	private void recomputeGridStats(Hall hall, long chairlessPlaces) {
 		int rows = 0;
 		int cols = 0;
 		for (Seat seat : hall.getSeats()) {
 			rows = Math.max(rows, seat.getRowIndex());
 			cols = Math.max(cols, seat.getSeatNumber());
 		}
-		hall.setNumRows(rows);
-		hall.setNumColumns(cols);
+
 		long generalAdmissionCapacity = hall.getSections().stream()
 				.filter(section -> section.getBookingMode() == SectionBookingMode.GENERAL_ADMISSION)
 				.mapToLong(section -> section.getCapacity() == null ? 0 : section.getCapacity()).sum();
-		long capacity = hall.getSeats().size() + generalAdmissionCapacity;
+		long capacity = hall.getSeats().size() + generalAdmissionCapacity + chairlessPlaces;
 		if (capacity > Integer.MAX_VALUE) {
 			throw new BusinessRuleException("Combined hall capacity is too large.");
 		}
@@ -558,31 +787,116 @@ public class HallService {
 
 	@Transactional
 	public void delete(Long id) {
-		hallRepository.delete(getEntity(id));
+		Hall root = lockLayout(venueId(id));
+		if (id.equals(root.getId()) && hallRepository.existsByLayoutParentId(id)) {
+			throw new BusinessRuleException("This hall still has other layouts. Remove those layouts first.");
+		}
+		if (root.getDefaultLayout() != null && root.getDefaultLayout().getId().equals(id)) {
+			throw new BusinessRuleException("Choose a different default layout before deleting this one.");
+		}
+		if (events.existsByHallId(id)) {
+			throw new BusinessRuleException("This layout is linked to an event and cannot be deleted.");
+		}
+		hallRepository.delete(layoutIn(root, id));
 	}
 
 	@Transactional(readOnly = true)
 	public List<HallSummaryResponse> list() {
-		return hallRepository.findAll().stream().map(HallSummaryResponse::from).toList();
+		return hallRepository.findVenues().stream().map(Hall::preferredLayout).map(HallSummaryResponse::from).toList();
+	}
+
+	@Transactional(readOnly = true)
+	public List<HallLayoutResponse> layouts(Long id) {
+		return hallRepository.listLayouts(venueId(id));
+	}
+
+	/** Clones the last saved state, never an editor draft or an event's sales data. */
+	@Transactional(isolation = Isolation.READ_COMMITTED)
+	public HallLayoutResponse createLayout(Long sourceId, CreateHallLayoutRequest request, boolean clone) {
+		Hall root = lockLayout(venueId(sourceId));
+		Hall source = layoutIn(root, sourceId);
+		if (!root.isSeated()) {
+			throw new BusinessRuleException("Layouts are available for seated halls only.");
+		}
+		String name = request.name().strip();
+		if (name.isEmpty() || name.length() > 100) {
+			throw new BusinessRuleException("Use a layout name between 1 and 100 characters.");
+		}
+		if (hallRepository.countLayoutName(root.getId(), name) > 0) {
+			throw new BusinessRuleException("This hall already has a layout with that name. Choose another name.");
+		}
+		Hall layout;
+		if (clone) {
+			layout = HallLayoutCloner.copyOf(source);
+		} else {
+			layout = new Hall();
+			layout.setSeated(true);
+			layout.setNumberingScheme(source.getNumberingScheme());
+			layout.setLayoutWidth(source.getLayoutWidth());
+			layout.setLayoutHeight(source.getLayoutHeight());
+			layout.setVenueStyle(source.getVenueStyle());
+		}
+		layout.setLayoutParent(root);
+		layout.setLayoutName(name);
+		layout.setName(root.getName());
+		layout.setAddress(root.getAddress());
+		hallRepository.saveAndFlush(layout);
+		if (request.defaultLayout()) root.setDefaultLayout(layout);
+		return layoutSummary(root.getId(), layout.getId());
+	}
+
+	@Transactional(isolation = Isolation.READ_COMMITTED)
+	public HallLayoutResponse setDefaultLayout(Long id) {
+		Hall root = lockLayout(venueId(id));
+		Hall selected = layoutIn(root, id);
+		root.setDefaultLayout(selected == root ? null : selected);
+		return layoutSummary(root.getId(), id);
+	}
+
+	private HallLayoutResponse layoutSummary(Long hallId, Long id) {
+		return hallRepository.listLayouts(hallId).stream().filter(item -> item.id().equals(id))
+				.findFirst().orElseThrow(() -> ResourceNotFoundException.of("Layout", id));
+	}
+
+	// Caller holds the event lock first on update. A missing field on a legacy PUT
+	// preserves the event's exact layout even if the venue default has since changed.
+	Hall resolveEventLayout(Long hallId, Long layoutId, Hall current) {
+		Hall root = lockLayout(hallId);
+		if (root.getLayoutParent() != null) {
+			throw new BusinessRuleException("Select the venue as hallId and its layout as layoutId.");
+		}
+		if (layoutId == null) {
+			layoutId = current != null && venueId(current.getId()).equals(hallId)
+					? current.getId() : root.preferredLayout().getId();
+		}
+		return layoutIn(root, layoutId);
+	}
+
+	private Long venueId(Long id) {
+		return hallRepository.findVenueId(id).orElseThrow(() -> ResourceNotFoundException.of("Hall", id));
+	}
+
+	private Hall lockLayout(Long id) {
+		return hallRepository.findByIdForUpdate(id).orElseThrow(() -> ResourceNotFoundException.of("Layout", id));
+	}
+
+	private Hall layoutIn(Hall root, Long id) {
+		if (id.equals(root.getId())) return root;
+		Hall selected = lockLayout(id);
+		if (!root.getId().equals(selected.venue().getId())) {
+			throw new BusinessRuleException("The selected layout does not belong to this hall.");
+		}
+		return selected;
 	}
 
 	@Transactional(readOnly = true)
 	public HallResponse get(Long id) {
-		return toResponse(getEntity(id));
+		return HallResponse.from(getEntity(id));
 	}
 
 	@Transactional(readOnly = true)
 	public Hall getEntity(Long id) {
 		return hallRepository.findById(id).orElseThrow(() -> ResourceNotFoundException.of("Hall", id));
-	}
-
-	private HallResponse toResponse(Hall hall) {
-		List<SeatResponse> seats = hall.getSeats().stream().map(SeatResponse::from).toList();
-		List<LayoutObjectResponse> layoutObjects = hall.getLayoutObjects().stream().map(LayoutObjectResponse::from)
-				.toList();
-		List<SectionResponse> sections = hall.getSections().stream()
-				.map(SectionResponse::from).toList();
-		return HallResponse.from(hall, seats, layoutObjects, sections);
 	}
 
 	private int defaultLayoutWidth(int cols) {

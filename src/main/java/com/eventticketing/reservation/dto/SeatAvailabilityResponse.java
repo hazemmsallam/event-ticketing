@@ -21,6 +21,7 @@ public record SeatAvailabilityResponse(
         String sectionName,
         Long sectionId,
         BigDecimal price,
-        SeatAvailabilityStatus status
+        SeatAvailabilityStatus status,
+        boolean ticketMissing
 ) {
 }

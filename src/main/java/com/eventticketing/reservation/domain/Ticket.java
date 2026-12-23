@@ -37,8 +37,21 @@ public class Ticket extends BaseEntity {
     @Column(name = "seat_id")
     private Long seatId;
 
+    @Column(name = "table_id")
+    private Long tableId;
+
+    @Column(name = "table_label", length = 80)
+    private String tableLabel;
+
+    @Column(name = "guest_count", nullable = false)
+    private int guestCount = 1;
+
     @Column(name = "ticket_number", nullable = false, length = 48)
     private String ticketNumber;
+
+    /** Null when the printed number itself is the code. */
+    @Column(name = "barcode", length = 48)
+    private String barcode;
 
     @Column(name = "seat_label", length = 16)
     private String seatLabel;

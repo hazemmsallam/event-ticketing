@@ -44,7 +44,7 @@ public class Booking extends BaseEntity {
     @Column(name = "status", nullable = false, length = 20)
     private BookingStatus status;
 
-    /** Combined number of held seats and general-admission tickets. */
+    /** Admitted guests, including whole-table places, individual seats and general admission. */
     @Column(name = "quantity", nullable = false)
     private int quantity;
 
@@ -67,9 +67,16 @@ public class Booking extends BaseEntity {
     private List<BookingSeat> bookingSeats = new ArrayList<>();
 
     @OneToMany(mappedBy = "booking", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<BookingTable> tables = new ArrayList<>();
+
+    public List<BookingTable> heldTables() {
+        return tables.stream().filter(t -> t.getStatus() == BookingSeatStatus.HELD).toList();
+    }
+
+    @OneToMany(mappedBy = "booking", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<BookingGaLine> gaLines = new ArrayList<>();
 
-    /** Tickets generated once payment confirms the booking (one per seat and per GA ticket). */
+    /** Issued on confirmation. A single whole-table ticket can admit multiple guests. */
     @OneToMany(mappedBy = "booking", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Ticket> tickets = new ArrayList<>();
 
@@ -97,6 +104,7 @@ public class Booking extends BaseEntity {
     }
 
     public boolean isExpired(Instant now) {
-        return expiresAt != null && !expiresAt.isAfter(now);
+        // Covers older holds and a schedule shortened after the original hold.
+        return (expiresAt != null && !expiresAt.isAfter(now)) || (event != null && event.hasEnded(now));
     }
 }

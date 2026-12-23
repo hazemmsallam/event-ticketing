@@ -25,6 +25,7 @@ public record SectionAvailabilityResponse(
         long sold,
         SectionShape shapeKind,
         List<PointItem> points,
-        String color
+        String color,
+        long missingTicketCount
 ) {
 }

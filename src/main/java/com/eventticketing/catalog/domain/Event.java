@@ -1,5 +1,6 @@
 package com.eventticketing.catalog.domain;
 
+import com.eventticketing.catalog.dto.VenueAppearance;
 import com.eventticketing.common.domain.BaseEntity;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.CollectionTable;
@@ -16,6 +17,8 @@ import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -59,6 +62,15 @@ public class Event extends BaseEntity {
     @Column(name = "end_at", nullable = false)
     private Instant endAt;
 
+    /** The sales window excludes the end instant, even while the event stays published. */
+    public boolean hasEnded(Instant now) {
+        return endAt != null && !now.isBefore(endAt);
+    }
+
+    public boolean openForBookingAt(Instant now) {
+        return status == EventStatus.PUBLISHED && !hasEnded(now);
+    }
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private EventStatus status = EventStatus.DRAFT;
@@ -67,6 +79,7 @@ public class Event extends BaseEntity {
     @JoinColumn(name = "organizer_id", nullable = false)
     private Organizer organizer;
 
+    /** Pinned layout, including its own section and seat IDs. Use hall.venue() for shared metadata. */
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "hall_id", nullable = false)
     private Hall hall;
@@ -75,8 +88,31 @@ public class Event extends BaseEntity {
     @Column(name = "max_capacity", nullable = false)
     private int maxCapacity;
 
+    /** Null means the configured server default, independent of venue capacity. */
+    @Column(name = "max_tickets_per_booking")
+    private Integer maxTicketsPerBooking;
+
+    @Column(name = "seat_map_3d", nullable = false)
+    private boolean seatMap3d;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "appearance", columnDefinition = "json")
+    private VenueAppearance appearance;
+
+    public VenueAppearance effectiveAppearance() {
+        return appearance == null ? getHall().getAppearance() : appearance;
+    }
+
+    /** Activated only by a verified ticket import. Never set by the event edit form. */
+    @Column(name = "external_seat_tickets", nullable = false)
+    private boolean externalSeatTickets;
+
     @OneToMany(mappedBy = "event", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<EventPricing> pricing = new ArrayList<>();
+
+    @ElementCollection
+    @CollectionTable(name = "event_table_override", joinColumns = @JoinColumn(name = "event_id"))
+    private List<EventTableOverride> tableOverrides = new ArrayList<>();
 
     public void addPricing(EventPricing p) {
         p.setEvent(this);

@@ -13,6 +13,7 @@ public record BookingResponse(
         Long eventId,
         String eventName,
         Instant eventStartAt,
+        Instant eventEndAt,
         String eventImageUrl,
         String hallName,
         String customerRef,
@@ -26,11 +27,12 @@ public record BookingResponse(
         String paymentRef,
         List<BookingSeatResponse> seats,
         List<GeneralAdmissionResponse> generalAdmission,
-        List<TicketResponse> tickets
+        List<TicketResponse> tickets,
+        List<BookingTableResponse> tables
 ) {
     public static BookingResponse from(Booking b) {
         List<BookingSeatResponse> seats = b.getBookingSeats().stream()
-                .filter(bs -> bs.getStatus() != BookingSeatStatus.RELEASED)
+                .filter(bs -> bs.getTableId() == null && bs.getStatus() != BookingSeatStatus.RELEASED)
                 .map(BookingSeatResponse::from)
                 .toList();
         List<GeneralAdmissionResponse> generalAdmission = b.getGaLines().stream()
@@ -44,8 +46,9 @@ public record BookingResponse(
                 b.getEvent().getId(),
                 b.getEvent().getName(),
                 b.getEvent().getStartAt(),
+                b.getEvent().getEndAt(),
                 b.getEvent().getImageUrl(),
-                b.getEvent().getHall() == null ? null : b.getEvent().getHall().getName(),
+                b.getEvent().getHall() == null ? null : b.getEvent().getHall().venue().getName(),
                 b.getCustomerRef(),
                 b.getStatus(),
                 b.getQuantity(),
@@ -57,7 +60,9 @@ public record BookingResponse(
                 b.getPaymentRef(),
                 seats,
                 generalAdmission,
-                tickets
+                tickets,
+                b.getTables().stream().filter(t -> t.getStatus() != BookingSeatStatus.RELEASED)
+                        .map(BookingTableResponse::from).toList()
         );
     }
 }

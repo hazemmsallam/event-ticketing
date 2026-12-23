@@ -24,6 +24,23 @@ public record CreateEventRequest(
          * Ignored: an event's capacity is derived from its hall (seats plus general-admission
          * capacity). Still accepted so existing clients keep working.
          */
-        @Deprecated @Min(1) Integer maxCapacity
+        @Deprecated @Min(1) Integer maxCapacity,
+        @Min(1) Integer maxTicketsPerBooking,
+        Boolean seatMap3d,
+        @Min(1) Long layoutId
 ) {
+    public CreateEventRequest(String name, String description, String category, String imageUrl,
+                              String tagline, Boolean featured, Set<String> tags, Instant startAt,
+                              Instant endAt, Long organizerId, Long hallId, Integer maxCapacity,
+                              Integer maxTicketsPerBooking, Boolean seatMap3d) {
+        this(name, description, category, imageUrl, tagline, featured, tags, startAt, endAt,
+                organizerId, hallId, maxCapacity, maxTicketsPerBooking, seatMap3d, null);
+    }
+
+    public CreateEventRequest(String name, String description, String category, String imageUrl,
+                              String tagline, Boolean featured, Set<String> tags, Instant startAt,
+                              Instant endAt, Long organizerId, Long hallId, Integer maxCapacity) {
+        this(name, description, category, imageUrl, tagline, featured, tags, startAt, endAt,
+                organizerId, hallId, maxCapacity, null, null);
+    }
 }

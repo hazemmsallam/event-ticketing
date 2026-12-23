@@ -1,0 +1,74 @@
+package com.eventticketing.catalog.dto;
+
+import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.SectionBookingMode;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Layout and presentation data sent to the mobile venue viewer. */
+public sealed interface SeatMapObject permits LayoutObjectResponse, SeatMapObject.SeatingTiers {
+    static List<SeatMapObject> forHall(Hall hall, boolean threeDimensional) {
+        return forHall(hall, threeDimensional, hall.getAppearance());
+    }
+
+    static List<SeatMapObject> forHall(Hall hall, boolean threeDimensional, VenueAppearance appearance) {
+        List<SeatMapObject> objects = new ArrayList<>();
+        hall.getLayoutObjects().forEach(item -> objects.add(LayoutObjectResponse.from(item)));
+        if (threeDimensional) {
+            Map<String, SectionTiering> settings = new LinkedHashMap<>();
+            for (var section : hall.getSections()) {
+                var tiering = section.getTiering();
+                if (tiering == null || "AUTO".equals(tiering.mode())) continue;
+                if (section.getBookingMode() == SectionBookingMode.SEATED
+                        || "TERRACE".equals(tiering.mode())) {
+                    settings.put("section:" + section.getId(), tiering);
+                }
+            }
+            List<StandView> stands = List.of();
+            if (!hall.getStands().isEmpty()) {
+                Map<String, List<Long>> members = new LinkedHashMap<>();
+                for (var seat : hall.getSeats()) {
+                    if (seat.getStandKey() != null) {
+                        members.computeIfAbsent(seat.getStandKey(), key -> new ArrayList<>()).add(seat.getId());
+                    }
+                }
+                members.values().forEach(ids -> ids.sort(Long::compareTo));
+                stands = hall.getStands().stream().map(s -> new StandView(s.key(), s.name(), s.points(),
+                        s.tiering(), members.getOrDefault(s.key(), List.of()))).toList();
+            }
+            if (!settings.isEmpty() || appearance != null || !stands.isEmpty()) {
+                objects.add(new SeatingTiers(new TierData(settings, appearance, stands)));
+            }
+        }
+        return objects;
+    }
+
+    record StandView(String key, String name, List<PointItem> points, SectionTiering tiering, List<Long> seatIds) {}
+
+    record TierData(Map<String, SectionTiering> sections,
+                    @JsonInclude(JsonInclude.Include.NON_NULL) VenueAppearance appearance,
+                    @JsonInclude(JsonInclude.Include.NON_EMPTY) List<StandView> stands) {
+        public TierData(Map<String, SectionTiering> sections, VenueAppearance appearance) {
+            this(sections, appearance, List.of());
+        }
+
+        public TierData(Map<String, SectionTiering> sections) {
+            this(sections, null);
+        }
+    }
+
+    /**
+     * The v1 Flutter bridge forwards viewerData on objects but only selected fields on sections.
+     * A zero footprint keeps fallback plans clear. This type cannot be submitted as a hall object.
+     */
+    record SeatingTiers(TierData viewerData) implements SeatMapObject {
+        @JsonProperty public String objectType() { return "SEATING_TIERS"; }
+        @JsonProperty public int layoutWidth() { return 0; }
+        @JsonProperty public int layoutDepth() { return 0; }
+    }
+}

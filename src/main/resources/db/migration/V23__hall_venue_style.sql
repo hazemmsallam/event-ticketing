@@ -1,0 +1,1 @@
+ALTER TABLE hall ADD COLUMN venue_style VARCHAR(24) NULL;

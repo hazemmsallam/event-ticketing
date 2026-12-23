@@ -8,8 +8,19 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
+import java.time.Instant;
 
 public interface BookingSeatRepository extends JpaRepository<BookingSeat, Long> {
+
+    /** Live occupancy for layout edits, excluding released rows and expired holds. */
+    @Query("""
+            select distinct bs.seat.id from BookingSeat bs
+            where bs.event.id in :events and
+            (bs.status = com.eventticketing.reservation.domain.BookingSeatStatus.BOOKED or
+            (bs.status = com.eventticketing.reservation.domain.BookingSeatStatus.HELD and bs.booking.expiresAt > :now))
+            """)
+    Set<Long> occupiedSeatIds(Collection<Long> events, Instant now);
 
     /** Active holds (HELD/BOOKED) among the given seats for an event; used for pre-checks. */
     @Query("""

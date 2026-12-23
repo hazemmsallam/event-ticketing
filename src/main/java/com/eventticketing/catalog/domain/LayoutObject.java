@@ -9,15 +9,14 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 /**
- * A non-bookable object placed in a hall's 3D layout — a table today, and any other decoration
- * introduced later (see {@link LayoutObjectType}). Deliberately separate from {@link Seat}: a
- * layout object has geometry but no seat identity, no type/price and no booking status, so it can
- * never enter availability or booking calculations.
+ * A physical object on the hall's plan. An explicit table key opts a TABLE into inventory.
+ * Existing table drawings and all other objects stay decorative. Prices belong to events.
  *
  * <p>Position and footprint share the seat coordinate space so the same 2D/3D editor can arrange
  * both: {@code layoutX}/{@code layoutY} is the top-down position and {@code layoutWidth}/
@@ -25,7 +24,8 @@ import lombok.Setter;
  * {@code objectHeight} (physical height) add the extra dimensions a flat seat does not need.
  */
 @Entity
-@Table(name = "layout_object")
+@Table(name = "layout_object", uniqueConstraints = @UniqueConstraint(
+        name = "uq_layout_table_key", columnNames = {"hall_id", "table_key"}))
 @Getter
 @Setter
 @NoArgsConstructor
@@ -47,6 +47,24 @@ public class LayoutObject extends BaseEntity {
     /** Optional free-text name/label shown in the editor and customer view. */
     @Column(name = "label", length = 80)
     private String label;
+
+    /** Stable within a hall, including before a new chair or table has a database ID. */
+    @Column(name = "table_key", length = 64)
+    private String tableKey;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "section_id")
+    private Section section;
+
+    /** Count of assigned chairs, or a declared guest capacity for a chairless table. */
+    @Column(name = "guest_capacity")
+    private Integer guestCapacity;
+
+    @Column(name = "selling_mode", length = 24)
+    private String sellingMode;
+
+    @Column(name = "ticket_mode", length = 24)
+    private String ticketMode;
 
     /** Top-down position, in the same pixel space as {@link Seat#getLayoutX()}. */
     @Column(name = "layout_x")

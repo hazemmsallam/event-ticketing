@@ -5,8 +5,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.validation.constraints.NotBlank;
 
 /**
- * Creates a hall. For a seated hall provide {@code numRows} and {@code numColumns}; capacity is
- * derived as rows * columns. For a non-seated hall provide {@code capacity}.
+ * A seated hall starts empty unless rows and columns are supplied to generate a grid.
+ * For a non-seated hall provide {@code capacity}.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record CreateHallRequest(

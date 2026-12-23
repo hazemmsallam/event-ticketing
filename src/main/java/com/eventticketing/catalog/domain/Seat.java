@@ -37,6 +37,13 @@ public class Seat extends BaseEntity {
     @Column(name = "seat_number", nullable = false)
     private int seatNumber;
 
+    /** Optional physical block and order within this row. Null means infer from geometry. */
+    @Column(name = "assignment_block")
+    private Integer assignmentBlock;
+
+    @Column(name = "assignment_position")
+    private Integer assignmentPosition;
+
     /** Full seat label, e.g. "A1". Unique within a hall. */
     @Column(name = "label", nullable = false, length = 16)
     private String label;
@@ -48,6 +55,14 @@ public class Seat extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "section_id")
     private Section section;
+
+    /** Optional explicit membership in a table in this hall and section. */
+    @Column(name = "table_key", length = 64)
+    private String tableKey;
+
+    /** Physical stand in this layout, independent of the sales section. */
+    @Column(name = "stand_key", length = 64)
+    private String standKey;
 
     @Column(name = "layout_x")
     private Integer layoutX;

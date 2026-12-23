@@ -1,0 +1,1 @@
+ALTER TABLE hall ADD COLUMN stage_points JSON NULL;

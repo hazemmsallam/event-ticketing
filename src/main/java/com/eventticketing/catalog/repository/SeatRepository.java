@@ -9,5 +9,24 @@ public interface SeatRepository extends JpaRepository<Seat, Long> {
 
     List<Seat> findByHallIdOrderByRowIndexAscSeatNumberAsc(Long hallId);
 
+    interface SectionCount {
+        Long getSectionId();
+        long getAvailable();
+    }
+
+    @org.springframework.data.jpa.repository.Query("""
+            select s.section.id as sectionId, count(s) as available
+            from Seat s where s.hall.id = :hallId and s.section is not null
+              and (:external = false or exists (
+                select st.id from SeatTicketStock st where st.eventId = :eventId and st.seatId = s.id))
+              and not exists (select bs.id from BookingSeat bs
+                where bs.event.id = :eventId and bs.seat = s and
+                  (bs.status = com.eventticketing.reservation.domain.BookingSeatStatus.BOOKED
+                   or (bs.status = com.eventticketing.reservation.domain.BookingSeatStatus.HELD
+                       and bs.booking.expiresAt > :now)))
+            group by s.section.id
+            """)
+    List<SectionCount> countAvailable(Long eventId, Long hallId, java.time.Instant now, boolean external);
+
     long countByHallId(Long hallId);
 }

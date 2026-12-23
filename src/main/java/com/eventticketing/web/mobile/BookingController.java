@@ -46,7 +46,7 @@ public class BookingController {
     /**
      * Reserve seats, general-admission tickets, or both in one order; returns the hold and its expiry.
      *
-     * <p>Guarded by the payload cap on the request DTO (400) and the single-active-hold quota
+     * <p>Guarded by the event ticket limit and the single-active-hold quota
      * enforced in the service (409).
      */
     @PostMapping
@@ -75,7 +75,7 @@ public class BookingController {
     public BookingResponse changeItems(@PathVariable Long id,
                                        @CurrentCustomer CustomerId customer,
                                        @Valid @RequestBody ChangeBookingItemsRequest request) {
-        return reservationService.changeItems(id, customer.ref(), request.seatIds(), request.generalAdmission());
+        return reservationService.changeItems(id, customer.ref(), request.seatIds(), request.generalAdmission(), request.tableIds());
     }
 
     /** Change only the seats on a still-unpaid hold (atomic swap; preserves GA tickets and the hold deadline). */

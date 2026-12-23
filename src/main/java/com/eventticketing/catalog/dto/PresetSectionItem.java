@@ -3,6 +3,7 @@ package com.eventticketing.catalog.dto;
 import com.eventticketing.catalog.domain.SectionBookingMode;
 import com.eventticketing.catalog.domain.SectionShape;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -21,6 +22,7 @@ public record PresetSectionItem(
         SectionShape shapeKind,
         List<PointItem> points,
         String color,
-        BigDecimal serviceFeePerTicket
+        BigDecimal serviceFeePerTicket,
+        @JsonInclude(JsonInclude.Include.NON_NULL) SectionTiering tiering
 ) {
 }

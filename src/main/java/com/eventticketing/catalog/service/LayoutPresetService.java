@@ -37,6 +37,9 @@ public class LayoutPresetService {
         if (request.members().total() == 0) {
             throw new BusinessRuleException("Select at least one section, seat or table to save as a preset.");
         }
+        for (var section : request.members().sections()) {
+            TieredSeating.validate(section.bookingMode(), section.tiering());
+        }
         if (repository.existsByNameIgnoreCase(name)) {
             throw new ConflictException("A preset named \"" + name + "\" already exists.");
         }

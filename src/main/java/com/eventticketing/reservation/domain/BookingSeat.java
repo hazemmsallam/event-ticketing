@@ -46,6 +46,10 @@ public class BookingSeat extends BaseEntity {
     @JoinColumn(name = "seat_id", nullable = false)
     private Seat seat;
 
+    /** Non-null for a chair locked by its table. Only the parent line is priced. */
+    @Column(name = "table_id")
+    private Long tableId;
+
     /** Snapshot of the seat's section at hold time (id + name), insulated from later edits. */
     @Column(name = "section_id")
     private Long sectionId;

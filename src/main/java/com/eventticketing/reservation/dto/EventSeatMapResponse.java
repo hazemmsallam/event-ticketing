@@ -1,6 +1,8 @@
 package com.eventticketing.reservation.dto;
 
-import com.eventticketing.catalog.dto.LayoutObjectResponse;
+import com.eventticketing.catalog.dto.SeatMapObject;
+import com.eventticketing.catalog.dto.PointItem;
+import com.eventticketing.catalog.dto.VenuePresentation;
 
 import java.util.List;
 
@@ -21,14 +23,30 @@ public record EventSeatMapResponse(
         long bookedCount,
         List<SeatAvailabilityResponse> seats,
         /**
-         * Non-bookable layout objects (tables, …) so the customer 3D view can render the physical
-         * layout. These carry geometry only — no availability or price — and cannot be selected.
+         * Physical geometry. Only a matching offer in tables makes a table selectable by ID.
          */
-        List<LayoutObjectResponse> layoutObjects,
+        List<SeatMapObject> layoutObjects,
         /**
          * The hall's sections with live availability and geometry. Seated sections contain the
          * seats above; general-admission sections are selected as a whole with a quantity.
          */
-        List<SectionAvailabilityResponse> sections
-) {
+        List<SectionAvailabilityResponse> sections,
+        List<PointItem> stagePoints,
+        int maxTicketsPerBooking,
+        boolean seatMap3d,
+        String venueStyle,
+        long missingTicketCount,
+        /** Complete table offers. Section counts exclude their chairs, totalSeats counts physical chairs. */
+        List<TableAvailability> tables
+) implements VenuePresentation {
+    public EventSeatMapResponse(Long eventId, Long hallId, String hallName, boolean seated,
+                                Integer layoutWidth, Integer layoutHeight, int totalSeats, long availableCount,
+                                long reservedCount, long bookedCount, List<SeatAvailabilityResponse> seats,
+                                List<SeatMapObject> layoutObjects, List<SectionAvailabilityResponse> sections,
+                                List<PointItem> stagePoints, int maxTicketsPerBooking, boolean seatMap3d,
+                                String venueStyle, long missingTicketCount) {
+        this(eventId, hallId, hallName, seated, layoutWidth, layoutHeight, totalSeats, availableCount, reservedCount,
+                bookedCount, seats, layoutObjects, sections, stagePoints, maxTicketsPerBooking, seatMap3d,
+                venueStyle, missingTicketCount, List.of());
+    }
 }

@@ -17,4 +17,7 @@ public record ReservationProperties(
         int maxSeatsPerBooking,
         Duration reconcileAfter
 ) {
+    public int limitFor(com.eventticketing.catalog.domain.Event event) {
+        return event.getMaxTicketsPerBooking() == null ? maxSeatsPerBooking : event.getMaxTicketsPerBooking();
+    }
 }

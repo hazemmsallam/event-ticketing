@@ -38,8 +38,16 @@ public record SectionItem(
         ShapeBox shapeBox,
         String color,
         String clientKey,
-        @DecimalMin("0.00") @Digits(integer = 9, fraction = 2) BigDecimal serviceFeePerTicket
+        @DecimalMin("0.00") @Digits(integer = 9, fraction = 2) BigDecimal serviceFeePerTicket,
+        /** Null preserves an existing seated section's settings. AUTO explicitly clears them. */
+        SectionTiering tiering
 ) {
+    public SectionItem(Long id, String name, SectionBookingMode bookingMode, Integer capacity,
+                       SectionShape shapeKind, List<PointItem> points, ShapeBox shapeBox, String color,
+                       String clientKey, BigDecimal serviceFeePerTicket) {
+        this(id, name, bookingMode, capacity, shapeKind, points, shapeBox, color, clientKey, serviceFeePerTicket, null);
+    }
+
     public SectionItem(Long id, String name, SectionBookingMode bookingMode, Integer capacity,
                        SectionShape shapeKind, List<PointItem> points, ShapeBox shapeBox, String color) {
         this(id, name, bookingMode, capacity, shapeKind, points, shapeBox, color, null, null);

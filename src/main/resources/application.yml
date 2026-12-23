@@ -3,10 +3,9 @@ spring:
     name: event-ticketing
   servlet:
     multipart:
-      # Admin uploads event posters; keep headroom for high-res JPEGs. UploadController also
-      # enforces a 10 MB per-image cap, so this is the outer bound for a single request.
-      max-file-size: 12MB
-      max-request-size: 15MB
+      # Allow a 30 MiB hall clip and multipart overhead. Images still have their own 10 MiB cap.
+      max-file-size: 31MB
+      max-request-size: 32MB
   datasource:
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:event_ticketing}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC&createDatabaseIfNotExist=true
     username: ${DB_USERNAME:root}
@@ -46,6 +45,9 @@ spring:
     locations: classpath:db/migration
 
 app:
+  viewer:
+    # Private source directory, outside the web root. Contains v1/index.html and its assets.
+    directory: ${VIEWER_DIR:./viewer}
   # Set to true to load a small predefined catalog on startup (see DemoDataSeeder).
   seed-demo-data: ${SEED_DEMO_DATA:true}
   uploads:

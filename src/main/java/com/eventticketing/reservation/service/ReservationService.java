@@ -7,7 +7,11 @@ import com.eventticketing.catalog.domain.Hall;
 import com.eventticketing.catalog.domain.Seat;
 import com.eventticketing.catalog.domain.Section;
 import com.eventticketing.catalog.domain.SectionBookingMode;
-import com.eventticketing.catalog.dto.LayoutObjectResponse;
+import com.eventticketing.catalog.dto.SeatMapObject;
+import com.eventticketing.catalog.dto.TableOffer;
+import com.eventticketing.catalog.service.TablePlan;
+import com.eventticketing.reservation.domain.BookingTable;
+import com.eventticketing.reservation.dto.TableAvailability;
 import com.eventticketing.catalog.dto.PointItem;
 import com.eventticketing.catalog.repository.EventRepository;
 import com.eventticketing.catalog.repository.SeatRepository;
@@ -25,6 +29,7 @@ import com.eventticketing.reservation.domain.BookingStatus;
 import com.eventticketing.reservation.domain.Payment;
 import com.eventticketing.reservation.domain.PaymentStatus;
 import com.eventticketing.reservation.domain.SeatAvailabilityStatus;
+import com.eventticketing.reservation.domain.SeatTicketStock;
 import com.eventticketing.reservation.domain.Ticket;
 import com.eventticketing.reservation.dto.BookingResponse;
 import com.eventticketing.reservation.dto.CreateBookingRequest;
@@ -37,7 +42,7 @@ import com.eventticketing.reservation.dto.SectionAvailabilityResponse;
 import com.eventticketing.reservation.repository.BookingRepository;
 import com.eventticketing.reservation.repository.BookingSeatRepository;
 import com.eventticketing.reservation.repository.PaymentRepository;
-import com.eventticketing.reservation.repository.TicketRepository;
+import com.eventticketing.reservation.repository.SeatTicketStockRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -80,7 +85,7 @@ public class ReservationService {
     private final PaymentRepository paymentRepository;
     private final EventRepository eventRepository;
     private final SeatRepository seatRepository;
-    private final TicketRepository ticketRepository;
+    private final SeatTicketStockRepository ticketStock;
     private final ReservationProperties properties;
     private final Clock clock;
 
@@ -89,7 +94,7 @@ public class ReservationService {
                               PaymentRepository paymentRepository,
                               EventRepository eventRepository,
                               SeatRepository seatRepository,
-                              TicketRepository ticketRepository,
+                              SeatTicketStockRepository ticketStock,
                               ReservationProperties properties,
                               Clock clock) {
         this.bookingRepository = bookingRepository;
@@ -97,7 +102,7 @@ public class ReservationService {
         this.paymentRepository = paymentRepository;
         this.eventRepository = eventRepository;
         this.seatRepository = seatRepository;
-        this.ticketRepository = ticketRepository;
+        this.ticketStock = ticketStock;
         this.properties = properties;
         this.clock = clock;
     }
@@ -105,7 +110,7 @@ public class ReservationService {
     // ------------------------------------------------------------------ booking
 
     /**
-     * Holds seats, general-admission tickets, or both in one order. Every item is reserved in this
+     * Holds individual seats, whole tables and general admission in one order. Every item is reserved in this
      * transaction, or none is.
      *
      * <p>The event row lock serialises every capacity decision for the event. Seats are also
@@ -117,10 +122,28 @@ public class ReservationService {
     public BookingResponse createBooking(CreateBookingRequest request, CustomerId customer) {
         Event event = eventRepository.findByIdForUpdate(request.eventId())
                 .orElseThrow(() -> ResourceNotFoundException.of("Event", request.eventId()));
+        // The event lock protects its inventory, but a second request by this
+        // customer may be creating a hold on a different event concurrently.
+        bookingRepository.lockCustomerForHold(customer.ref());
         Instant now = clock.instant();
+        requireOpenForBooking(event, now);
         requireNoActiveHold(customer, now);
-        requireOpenForBooking(event);
-        Selection selection = normalizeSelection(request.seatIds(), request.generalAdmission());
+        var requested = request.seatedSections() == null
+                ? List.<CreateBookingRequest.SeatedSection>of() : request.seatedSections();
+        if (!requested.isEmpty() && request.seatIds() != null && !request.seatIds().isEmpty()) {
+            throw new BusinessRuleException("Choose explicit seats or automatic assignment, not both.");
+        }
+        Map<Long, Integer> quantities = new LinkedHashMap<>();
+        long automatic = 0;
+        for (var item : requested) {
+            if (item == null || item.sectionId() == null || item.quantity() == null || item.quantity() < 1
+                    || quantities.putIfAbsent(item.sectionId(), item.quantity()) != null) {
+                throw new BusinessRuleException("Each seated section needs one positive quantity.");
+            }
+            automatic += item.quantity();
+        }
+        Selection selection = normalizeSelection(event, request.seatIds(), request.generalAdmission(),
+                request.tableIds(), automatic);
 
         // Free expired holds so their seats and GA tickets become available. Flush the releases
         // now: Hibernate orders INSERTs before UPDATEs within one flush, so the release
@@ -128,15 +151,53 @@ public class ReservationService {
         releaseExpiredForEvent(event.getId(), now);
         bookingRepository.flush();
 
+        if (!quantities.isEmpty()) {
+            var occupied = resolveActiveSeatStatuses(event.getId(), now).keySet();
+            var stocked = stockedSeats(event);
+            var tables = SeatOrder.tables(event.getHall().getLayoutObjects());
+            java.util.function.Predicate<Seat> available = s -> selection.plan().individual(s.getId())
+                    && !occupied.contains(s.getId())
+                    && (!event.isExternalSeatTickets() || stocked.contains(s.getId()));
+            var layoutSeats = seatRepository.findByHallIdOrderByRowIndexAscSeatNumberAsc(event.getHall().getId());
+            var candidates = layoutSeats.stream().filter(s -> s.getSection() != null
+                            && s.getSection().getBookingMode() == SectionBookingMode.SEATED
+                            && quantities.containsKey(s.getSection().getId()))
+                    .collect(Collectors.groupingBy(s -> s.getSection().getId()));
+            // Order a stand once with all its price zones present. Other sales sections
+            // interrupt contiguous runs just like occupied seats, even on tight curves.
+            var byStand = layoutSeats.stream().filter(s -> s.getStandKey() != null)
+                    .collect(Collectors.groupingBy(Seat::getStandKey));
+            Map<String, List<SeatOrder.Block>> standBlocks = new LinkedHashMap<>();
+            for (var entry : quantities.entrySet()) {
+                var section = event.getHall().getSections().stream()
+                        .filter(s -> s.getId().equals(entry.getKey()) && s.getBookingMode() == SectionBookingMode.SEATED)
+                        .findFirst().orElseThrow(() -> new BusinessRuleException("Invalid seated section."));
+                var members = candidates.getOrDefault(entry.getKey(), List.of());
+                long free = members.stream().filter(available).count();
+                if (free < entry.getValue()) {
+                    throw new ConflictException("Only " + free + " seats remain in " + section.getName() + ".");
+                }
+                var blocks = SeatOrder.blocks(members.stream().filter(s -> s.getStandKey() == null).toList(), tables);
+                members.stream().map(Seat::getStandKey).filter(java.util.Objects::nonNull).distinct()
+                        .forEach(key -> blocks.addAll(standBlocks.computeIfAbsent(key,
+                                k -> SeatOrder.blocks(byStand.get(k), List.of()))));
+                var pick = SeatAllocator.choose(blocks, s -> s.getSection() != null
+                        && entry.getKey().equals(s.getSection().getId()) && available.test(s), entry.getValue());
+                for (Seat seat : pick.seats()) {
+                    selection.seatIds().add(seat.getId());
+                }
+            }
+        }
         List<Seat> seats = resolveSeats(event, selection.seatIds());
-        requireSeatsFree(event, selection.seatIds(), null);
+        requireAvailable(event, selection, selection.seatIds(), null, now);
         Map<Long, Section> gaSections = resolveGaSections(event, selection.gaQuantities().keySet());
         selection.gaQuantities().forEach((sectionId, quantity) ->
                 requireGaCapacity(event, gaSections.get(sectionId), quantity, 0, now));
 
-        Booking booking = newBooking(event, customer, selection.total(), now);
+        Booking booking = newBooking(event, customer, now);
+        for (var table : selection.tables()) booking.getTables().add(new BookingTable(booking, table));
         for (Seat seat : seats) {
-            booking.addBookingSeat(newSeatLine(event, seat));
+            booking.addBookingSeat(newSeatLine(event, seat, selection.plan().owner(seat.getId())));
         }
         selection.gaQuantities().forEach((sectionId, quantity) ->
                 booking.addGaLine(newGaLine(event, gaSections.get(sectionId), quantity)));
@@ -152,14 +213,13 @@ public class ReservationService {
         return BookingResponse.from(booking);
     }
 
-    /** A syntactically valid selection: distinct seat ids and one quantity per GA section. */
-    private record Selection(Set<Long> seatIds, Map<Long, Integer> gaQuantities) {
-        int total() {
-            return seatIds.size() + gaQuantities.values().stream().mapToInt(Integer::intValue).sum();
-        }
-    }
+    /** The set includes physical locks for every chair, whether or not it gets its own barcode. */
+    private record Selection(Set<Long> seatIds, Map<Long, Integer> gaQuantities,
+                             TablePlan plan, List<TableOffer> tables) {}
 
-    private Selection normalizeSelection(List<Long> seatIds, List<GeneralAdmissionSelection> generalAdmission) {
+    private Selection normalizeSelection(Event event, List<Long> seatIds,
+                                         List<GeneralAdmissionSelection> generalAdmission,
+                                         List<Long> tableIds, long automatic) {
         List<Long> requestedSeats = seatIds == null ? List.of() : seatIds;
         Set<Long> seats = new LinkedHashSet<>(requestedSeats);
         if (seats.contains(null) || seats.size() != requestedSeats.size()) {
@@ -167,7 +227,16 @@ public class ReservationService {
         }
 
         Map<Long, Integer> gaQuantities = new LinkedHashMap<>();
-        long total = seats.size();
+        long total = seats.size() + automatic;
+        var plan = new TablePlan(event);
+        var tables = plan.select(tableIds);
+        if (seats.stream().anyMatch(id -> !plan.individual(id))) {
+            throw new BusinessRuleException("Select the entire table instead of its individual chairs.");
+        }
+        for (var table : tables) {
+            total += table.guestCapacity();
+            seats.addAll(table.seatIds());
+        }
         for (GeneralAdmissionSelection item : generalAdmission == null
                 ? List.<GeneralAdmissionSelection>of() : generalAdmission) {
             if (item == null || item.sectionId() == null) {
@@ -182,19 +251,18 @@ public class ReservationService {
             total += item.quantity();
         }
 
-        int max = maxTicketsPerBooking();
+        int max = properties.limitFor(event);
         if (total < 1 || total > max) {
             throw new BusinessRuleException("Select between 1 and " + max
-                    + " tickets in total (seats plus general admission).");
+                    + " tickets in total (including guests at whole tables).");
         }
-        return new Selection(seats, gaQuantities);
+        return new Selection(seats, gaQuantities, plan, tables);
     }
 
-    private int maxTicketsPerBooking() {
-        return Math.min(CreateBookingRequest.MAX_SEATS, properties.maxSeatsPerBooking());
-    }
-
-    private void requireOpenForBooking(Event event) {
+    private void requireOpenForBooking(Event event, Instant now) {
+        if (event.hasEnded(now)) {
+            throw new BusinessRuleException("This event has ended. Booking is closed.");
+        }
         if (event.getStatus() != EventStatus.PUBLISHED) {
             throw new BusinessRuleException(
                     "Event is not open for booking (status " + event.getStatus() + ").");
@@ -226,10 +294,23 @@ public class ReservationService {
      * Pre-check for a friendly error; the DB unique index is the real guard against races.
      * Seats already held by {@code ownBookingId} (when editing) do not count as taken.
      */
-    private void requireSeatsFree(Event event, Set<Long> seatIds, Long ownBookingId) {
-        if (seatIds.isEmpty()) {
-            return;
+    private void requireAvailable(Event event, Selection selection, Set<Long> seatIds,
+                                  Long ownBookingId, Instant now) {
+        if (!selection.tables().isEmpty()) {
+            var ids = selection.tables().stream().map(TableOffer::tableId).collect(Collectors.toSet());
+            if (bookingRepository.activeTables(event.getId(), now).stream()
+                    .anyMatch(line -> ids.contains(line.getTableId())
+                            && !line.getBooking().getId().equals(ownBookingId))) {
+                throw new ConflictException("A selected table has already been taken.");
+            }
+            requireTableStock(event, selection.tables().stream().filter(TableOffer::singlePass)
+                    .map(TableOffer::tableId).collect(Collectors.toSet()));
         }
+        if (seatIds.isEmpty()) return;
+        requireStock(event, seatIds.stream().filter(id -> {
+            TableOffer owner = selection.plan().owner(id);
+            return owner == null || !owner.singlePass();
+        }).collect(Collectors.toSet()));
         String taken = bookingSeatRepository.findForSeats(event.getId(), seatIds, ACTIVE_SEAT_STATUSES).stream()
                 .filter(bs -> ownBookingId == null || !ownBookingId.equals(bs.getBooking().getId()))
                 .map(bs -> bs.getSeat().getLabel())
@@ -238,6 +319,31 @@ public class ReservationService {
         if (!taken.isEmpty()) {
             throw new ConflictException("These seats are already reserved or booked: " + taken + ".");
         }
+    }
+
+    private Map<Long, SeatTicketStock> requireTableStock(Event event, Set<Long> tableIds) {
+        if (!event.isExternalSeatTickets() || tableIds.isEmpty()) return Map.of();
+        var stock = ticketStock.findByEventIdAndTableIdIn(event.getId(), tableIds).stream()
+                .collect(Collectors.toMap(SeatTicketStock::getTableId, Function.identity()));
+        if (!stock.keySet().containsAll(tableIds)) {
+            throw new ConflictException("One or more tables have no assigned ticket.");
+        }
+        return stock;
+    }
+
+    private Set<Long> stockedSeats(Event event) {
+        return event.isExternalSeatTickets() ? ticketStock.assignedSeatIds(event.getId()) : Set.of();
+    }
+
+    /** A missing external ticket is never substituted with a generated one. */
+    private Map<Long, SeatTicketStock> requireStock(Event event, Set<Long> ids) {
+        if (!event.isExternalSeatTickets() || ids.isEmpty()) return Map.of();
+        var stock = ticketStock.findByEventIdAndSeatIdIn(event.getId(), ids).stream()
+                .collect(Collectors.toMap(SeatTicketStock::getSeatId, Function.identity()));
+        if (!stock.keySet().containsAll(ids)) {
+            throw new ConflictException("One or more seats have no assigned ticket. Please choose other seats.");
+        }
+        return stock;
     }
 
     /** Resolves GA sections against the event's own hall, so a foreign section id is rejected. */
@@ -281,13 +387,14 @@ public class ReservationService {
         }
     }
 
-    private BookingSeat newSeatLine(Event event, Seat seat) {
+    private BookingSeat newSeatLine(Event event, Seat seat, TableOffer owner) {
         BookingSeat line = new BookingSeat();
         line.setEvent(event);
         line.setSeat(seat);
         applySectionSnapshot(line, seat.getSection());
-        line.setPrice(seatPrice(event, seat));
-        line.setServiceFeePerTicket(serviceFee(seat.getSection()));
+        line.setTableId(owner == null ? null : owner.tableId());
+        line.setPrice(owner == null ? seatPrice(event, seat) : BigDecimal.ZERO);
+        line.setServiceFeePerTicket(owner == null ? serviceFee(seat.getSection()) : BigDecimal.ZERO);
         line.setStatus(BookingSeatStatus.HELD);
         return line;
     }
@@ -317,7 +424,13 @@ public class ReservationService {
         BigDecimal total = BigDecimal.ZERO;
         BigDecimal fees = BigDecimal.ZERO;
         int quantity = 0;
+        for (BookingTable table : booking.heldTables()) {
+            total = total.add(table.getPrice());
+            fees = fees.add(table.getServiceFee());
+            quantity += table.getGuestCapacity();
+        }
         for (BookingSeat seat : booking.heldSeats()) {
+            if (seat.getTableId() != null) continue;
             total = total.add(seat.getPrice());
             fees = fees.add(seat.getServiceFeePerTicket());
             quantity++;
@@ -358,13 +471,13 @@ public class ReservationService {
                 .toList();
     }
 
-    private Booking newBooking(Event event, CustomerId customer, int quantity, Instant now) {
+    private Booking newBooking(Event event, CustomerId customer, Instant now) {
         Booking booking = new Booking();
         booking.setEvent(event);
         booking.setCustomerRef(customer.ref());
         booking.setStatus(BookingStatus.PENDING_PAYMENT);
-        booking.setQuantity(quantity);
-        booking.setExpiresAt(now.plus(properties.holdDuration()));
+        Instant deadline = now.plus(properties.holdDuration());
+        booking.setExpiresAt(event.hasEnded(deadline) ? event.getEndAt() : deadline);
         return booking;
     }
 
@@ -380,6 +493,12 @@ public class ReservationService {
         Booking booking = getOwnedBookingForUpdate(bookingId, customerRef);
         Instant now = clock.instant();
 
+        if (booking.getEvent().getStatus() == EventStatus.CANCELLED) {
+            throw new BusinessRuleException("This event has been cancelled. Payment cannot be started.");
+        }
+        if (booking.getEvent().hasEnded(now)) {
+            throw new BusinessRuleException("This event has ended. Payment cannot be started.");
+        }
         if (booking.getStatus() != BookingStatus.PENDING_PAYMENT) {
             throw new BusinessRuleException(
                     "Booking is not awaiting payment (status " + booking.getStatus() + ").");
@@ -388,6 +507,14 @@ public class ReservationService {
             throw new BusinessRuleException("The hold has expired. Please start a new booking.");
         }
 
+        // Check the exact barcode targets before calling the payment provider. A chair
+        // physically locked by a group pass has no separate ticket in the workbook.
+        var groupPasses = booking.heldTables().stream().filter(BookingTable::singlePass)
+                .map(BookingTable::getTableId).collect(Collectors.toSet());
+        requireTableStock(booking.getEvent(), groupPasses);
+        requireStock(booking.getEvent(), booking.heldSeats().stream()
+                .filter(line -> line.getTableId() == null || !groupPasses.contains(line.getTableId()))
+                .map(line -> line.getSeat().getId()).collect(Collectors.toSet()));
         Payment payment = paymentRepository.findByBookingId(bookingId).orElseGet(() -> {
             Payment created = new Payment();
             created.setBooking(booking);
@@ -490,6 +617,9 @@ public class ReservationService {
             return paymentResponse(booking, false, "Payment failed: " + result.message());
         }
 
+        if (booking.getEvent().getStatus() == EventStatus.CANCELLED) {
+            throw new BusinessRuleException("The event was cancelled during payment. The charge will be refunded.");
+        }
         if (booking.getStatus() != BookingStatus.PENDING_PAYMENT || booking.isExpired(now)) {
             // Charged, but the hold is gone. Leave INITIATED for the reconciler to refund.
             throw new BusinessRuleException(
@@ -509,6 +639,7 @@ public class ReservationService {
         booking.setStatus(BookingStatus.CONFIRMED);
         booking.setConfirmedAt(now);
         booking.setPaymentRef(reference);
+        booking.heldTables().forEach(t -> t.setStatus(BookingSeatStatus.BOOKED));
         for (BookingSeat seat : booking.getBookingSeats()) {
             if (seat.getStatus() == BookingSeatStatus.HELD) {
                 seat.setStatus(BookingSeatStatus.BOOKED);
@@ -519,8 +650,8 @@ public class ReservationService {
     }
 
     /**
-     * Generates the admission tickets for a just-confirmed booking: one per booked seat plus
-     * one per purchased quantity (general admission). Idempotent — a booking that already has
+     * One pass per whole table or one ticket per chair, plus the GA quantities.
+     * Idempotent — a booking that already has
      * tickets is left untouched.
      */
     private void generateTickets(Booking booking) {
@@ -529,9 +660,31 @@ public class ReservationService {
         }
         Long eventId = booking.getEvent().getId();
         int seq = 1;
+        Map<Long, BookingTable> tables = booking.getTables().stream()
+                .filter(t -> t.getStatus() == BookingSeatStatus.BOOKED)
+                .collect(Collectors.toMap(BookingTable::getTableId, Function.identity(), (a, b) -> {
+                    throw new IllegalStateException("Duplicate table in booking");
+                }, LinkedHashMap::new));
+        var passes = tables.values().stream().filter(BookingTable::singlePass).toList();
+        var tableStock = requireTableStock(booking.getEvent(), passes.stream()
+                .map(BookingTable::getTableId).collect(Collectors.toSet()));
+        for (var pass : passes) {
+            Ticket ticket = new Ticket();
+            ticket.setEventId(eventId);
+            ticket.setTableId(pass.getTableId());
+            ticket.setTableLabel(pass.getTableLabel());
+            ticket.setGuestCount(pass.getGuestCapacity());
+            ticket.setSectionId(pass.getSectionId());
+            ticket.setSectionName(pass.getSectionName());
+            assignNumber(ticket, tableStock.get(pass.getTableId()), booking.getId(), seq++);
+            booking.addTicket(ticket);
+        }
         List<BookingSeat> booked = booking.getBookingSeats().stream()
                 .filter(bs -> bs.getStatus() == BookingSeatStatus.BOOKED)
+                .filter(bs -> bs.getTableId() == null || !tables.get(bs.getTableId()).singlePass())
                 .toList();
+        var stock = requireStock(booking.getEvent(), booked.stream()
+                .map(bs -> bs.getSeat().getId()).collect(Collectors.toSet()));
         for (BookingSeat bs : booked) {
             Ticket ticket = new Ticket();
             ticket.setEventId(eventId);
@@ -539,7 +692,11 @@ public class ReservationService {
             ticket.setSeatLabel(bs.getSeat().getLabel());
             ticket.setSectionId(bs.getSectionId());
             ticket.setSectionName(bs.getSectionName());
-            ticket.setTicketNumber(ticketNumber(booking.getId(), seq++));
+            if (bs.getTableId() != null) {
+                ticket.setTableId(bs.getTableId());
+                ticket.setTableLabel(tables.get(bs.getTableId()).getTableLabel());
+            }
+            assignNumber(ticket, stock.get(ticket.getSeatId()), booking.getId(), seq++);
             booking.addTicket(ticket);
         }
         for (BookingGaLine line : booking.getGaLines()) {
@@ -551,6 +708,13 @@ public class ReservationService {
                 ticket.setTicketNumber(ticketNumber(booking.getId(), seq++));
                 booking.addTicket(ticket);
             }
+        }
+    }
+
+    private void assignNumber(Ticket ticket, SeatTicketStock stock, Long bookingId, int seq) {
+        ticket.setTicketNumber(stock == null ? ticketNumber(bookingId, seq) : stock.getTicketNumber());
+        if (stock != null && !stock.getBarcode().equals(stock.getTicketNumber())) {
+            ticket.setBarcode(stock.getBarcode());
         }
     }
 
@@ -703,7 +867,8 @@ public class ReservationService {
             payment.setReference(reference);
             return ReconcileOutcome.NONE;
         }
-        if (booking.getStatus() == BookingStatus.PENDING_PAYMENT && !booking.isExpired(now)) {
+        if (booking.getStatus() == BookingStatus.PENDING_PAYMENT && !booking.isExpired(now)
+                && booking.getEvent().getStatus() != EventStatus.CANCELLED) {
             confirmPaidBooking(booking, payment, reference, now);
             return ReconcileOutcome.NONE;
         }
@@ -731,6 +896,20 @@ public class ReservationService {
 
     // ------------------------------------------------------------------ cancel
 
+    /** Called only under the event write lock during permanent cancellation.
+     * A successful in-flight charge will enter the existing refund workflow. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void releaseCancelledEventHolds(Event event) {
+        if (event.getStatus() != EventStatus.CANCELLED) {
+            throw new IllegalArgumentException("The event has not been cancelled.");
+        }
+        Instant now = clock.instant();
+        for (Booking booking : bookingRepository.findByEventIdAndStatus(event.getId(), BookingStatus.PENDING_PAYMENT)) {
+            booking.setStatus(booking.isExpired(now) ? BookingStatus.EXPIRED : BookingStatus.CANCELLED);
+            releaseHeldSeats(booking);
+        }
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public BookingResponse cancelBooking(Long bookingId, String customerRef) {
         Booking booking = getOwnedBookingForUpdate(bookingId, customerRef);
@@ -738,9 +917,22 @@ public class ReservationService {
             throw new BusinessRuleException(
                     "Only a pending booking can be cancelled (status " + booking.getStatus() + ").");
         }
+        if (booking.isExpired(clock.instant())) {
+            expire(booking);
+            return BookingResponse.from(booking);
+        }
+        requireNoUnresolvedPayment(booking);
         booking.setStatus(BookingStatus.CANCELLED);
         releaseHeldSeats(booking);
         return BookingResponse.from(booking);
+    }
+
+    private void requireNoUnresolvedPayment(Booking booking) {
+        paymentRepository.findByBookingId(booking.getId()).ifPresent(payment -> {
+            if (payment.getStatus() != PaymentStatus.FAILED) {
+                throw new ConflictException("The booking cannot change while a payment is processing or unresolved.");
+            }
+        });
     }
 
     /**
@@ -753,8 +945,14 @@ public class ReservationService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public BookingResponse changeItems(Long bookingId, String customerRef, List<Long> seatIds,
                                        List<GeneralAdmissionSelection> generalAdmission) {
+        return changeItems(bookingId, customerRef, seatIds, generalAdmission, null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public BookingResponse changeItems(Long bookingId, String customerRef, List<Long> seatIds,
+                                       List<GeneralAdmissionSelection> generalAdmission, List<Long> tableIds) {
         Booking booking = getOwnedBookingForUpdate(bookingId, customerRef);
-        return replaceItems(booking, seatIds, generalAdmission);
+        return replaceItems(booking, seatIds, generalAdmission, tableIds);
     }
 
     /** Replaces only the seats of a pending booking, keeping its GA tickets as they are. */
@@ -765,28 +963,27 @@ public class ReservationService {
                 .filter(line -> line.getSection() != null)
                 .map(line -> new GeneralAdmissionSelection(line.getSection().getId(), line.getQuantity()))
                 .toList();
-        return replaceItems(booking, seatIds, keep);
+        return replaceItems(booking, seatIds, keep, null);
     }
 
     private BookingResponse replaceItems(Booking booking, List<Long> seatIds,
-                                         List<GeneralAdmissionSelection> generalAdmission) {
+                                         List<GeneralAdmissionSelection> generalAdmission, List<Long> tableIds) {
         Instant now = clock.instant();
         if (booking.getStatus() != BookingStatus.PENDING_PAYMENT) {
             throw new BusinessRuleException(
                     "Only a pending booking can be changed (status " + booking.getStatus() + ").");
         }
+        Event event = booking.getEvent();
+        requireOpenForBooking(event, now);
         if (booking.isExpired(now)) {
             throw new BusinessRuleException("The hold has expired. Please start a new booking.");
         }
         // The charged amount is fixed when payment begins; the order must not change under it.
-        paymentRepository.findByBookingId(booking.getId()).ifPresent(payment -> {
-            if (payment.getStatus() != PaymentStatus.FAILED) {
-                throw new ConflictException("The booking cannot change while a payment is processing or unresolved.");
-            }
-        });
-        Event event = booking.getEvent();
-        requireOpenForBooking(event);
-        Selection selection = normalizeSelection(seatIds, generalAdmission);
+        requireNoUnresolvedPayment(booking);
+        if (tableIds == null && !booking.heldTables().isEmpty()) {
+            throw new ConflictException("This booking contains tables. Update the app to edit it.");
+        }
+        Selection selection = normalizeSelection(event, seatIds, generalAdmission, tableIds, 0);
 
         releaseExpiredForEvent(event.getId(), now);
         bookingRepository.flush();
@@ -797,7 +994,7 @@ public class ReservationService {
         Set<Long> seatsToAdd = new LinkedHashSet<>(selection.seatIds());
         seatsToAdd.removeAll(heldBySeat.keySet());
         List<Seat> addedSeats = resolveSeats(event, seatsToAdd);
-        requireSeatsFree(event, seatsToAdd, booking.getId());
+        requireAvailable(event, selection, seatsToAdd, booking.getId(), now);
 
         Map<Long, BookingGaLine> linesBySection = new LinkedHashMap<>();
         booking.getGaLines().stream()
@@ -818,8 +1015,14 @@ public class ReservationService {
                 line.setStatus(BookingSeatStatus.RELEASED);
             }
         });
+        var remaining = selection.tables().stream().collect(Collectors.toMap(TableOffer::tableId,
+                Function.identity(), (a, b) -> a, LinkedHashMap::new));
+        for (var line : booking.heldTables()) {
+            if (remaining.remove(line.getTableId()) == null) line.setStatus(BookingSeatStatus.RELEASED);
+        }
+        remaining.values().forEach(t -> booking.getTables().add(new BookingTable(booking, t)));
         for (Seat seat : addedSeats) {
-            booking.addBookingSeat(newSeatLine(event, seat));
+            booking.addBookingSeat(newSeatLine(event, seat, selection.plan().owner(seat.getId())));
         }
         booking.getGaLines().removeIf(line -> line.getSection() == null
                 || !selection.gaQuantities().containsKey(line.getSection().getId()));
@@ -850,7 +1053,7 @@ public class ReservationService {
     // check compares expires_at with now.
 
     private void releaseExpiredForEvent(Long eventId, Instant now) {
-        List<Booking> expired = bookingRepository.findByEventIdAndStatusAndExpiresAtBefore(
+        List<Booking> expired = bookingRepository.findByEventIdAndStatusAndExpiresAtLessThanEqual(
                 eventId, BookingStatus.PENDING_PAYMENT, now);
         expired.forEach(this::expire);
     }
@@ -861,6 +1064,7 @@ public class ReservationService {
     }
 
     private void releaseHeldSeats(Booking booking) {
+        booking.heldTables().forEach(t -> t.setStatus(BookingSeatStatus.RELEASED));
         for (BookingSeat seat : booking.getBookingSeats()) {
             if (seat.getStatus() == BookingSeatStatus.HELD) {
                 seat.setStatus(BookingSeatStatus.RELEASED);
@@ -902,69 +1106,141 @@ public class ReservationService {
 
     @Transactional(readOnly = true)
     public EventSeatMapResponse getSeatMap(Long eventId) {
-        Instant now = clock.instant();
+        return getSeatMapAt(eventId, clock.instant());
+    }
+
+    @Transactional(readOnly = true)
+    public EventSeatMapResponse getSeatMapAt(Long eventId, Instant now) {
+        return buildMap(eventId, now, false);
+    }
+
+    /** The staff snapshot counts physical occupancy even when ticket sales are closed. */
+    @Transactional(readOnly = true)
+    public EventSeatMapResponse getOccupancyAt(Long eventId, Instant now) {
+        return buildMap(eventId, now, true);
+    }
+
+    private EventSeatMapResponse buildMap(Long eventId, Instant now, boolean occupancy) {
         Event event = eventRepository.findById(eventId)
                 .orElseThrow(() -> ResourceNotFoundException.of("Event", eventId));
         Hall hall = event.getHall();
+        boolean closed = !occupancy && !event.openForBookingAt(now);
 
         List<Seat> seats = seatRepository.findByHallIdOrderByRowIndexAscSeatNumberAsc(hall.getId());
         Map<Long, SeatAvailabilityStatus> statusBySeat = resolveActiveSeatStatuses(eventId, now);
+        Set<Long> stocked = stockedSeats(event);
+        TablePlan plan = new TablePlan(event);
+        var tables = tableAvailability(event, plan, now, stocked, statusBySeat, occupancy || closed);
+        var byTable = tables.stream().collect(Collectors.toMap(t -> t.offer().tableId(), Function.identity()));
 
         List<SeatAvailabilityResponse> items = new ArrayList<>(seats.size());
         // Per-section seated tallies, keyed by section id, for deriving section availability.
-        Map<Long, long[]> seatedTally = new java.util.HashMap<>(); // [available, reserved, booked]
+        Map<Long, long[]> seatedTally = new java.util.HashMap<>(); // [available, reserved, booked, unassigned]
         long available = 0;
         long reserved = 0;
         long booked = 0;
+        long missing = 0;
         for (Seat seat : seats) {
             SeatAvailabilityStatus status =
                     statusBySeat.getOrDefault(seat.getId(), SeatAvailabilityStatus.AVAILABLE);
             Long sectionId = seat.getSection() != null ? seat.getSection().getId() : null;
             long[] tally = sectionId == null ? null
-                    : seatedTally.computeIfAbsent(sectionId, k -> new long[3]);
-            switch (status) {
+                    : seatedTally.computeIfAbsent(sectionId, k -> new long[4]);
+            var owner = plan.owner(seat.getId());
+            boolean ticketMissing = owner == null ? event.isExternalSeatTickets() && !stocked.contains(seat.getId())
+                    : byTable.get(owner.tableId()).ticketMissing();
+            if (owner != null) {
+                // Exclude bundled chairs from individual pricing and disable them for old clients.
+                status = byTable.get(owner.tableId()).status();
+                if (ticketMissing) missing++;
+                else switch (status) {
+                    case BOOKED -> booked++;
+                    case RESERVED -> reserved++;
+                    case AVAILABLE -> {
+                        available++; // Physical chair totals include tables, individual section counters do not.
+                        status = SeatAvailabilityStatus.RESERVED;
+                    }
+                }
+            } else if (ticketMissing) {
+                // Older clients treat unknown statuses as AVAILABLE. Keep these seats disabled
+                // without inflating the counts of actual holds or sales.
+                status = SeatAvailabilityStatus.RESERVED;
+                missing++;
+                if (tally != null) tally[3]++;
+            } else switch (status) {
                 case AVAILABLE -> { available++; if (tally != null) tally[0]++; }
                 case RESERVED -> { reserved++; if (tally != null) tally[1]++; }
                 case BOOKED -> { booked++; if (tally != null) tally[2]++; }
             }
+            // Old clients only understand AVAILABLE, RESERVED and BOOKED. Disable closed
+            // inventory without counting empty seats as real holds in the report.
+            if (closed && status == SeatAvailabilityStatus.AVAILABLE) status = SeatAvailabilityStatus.RESERVED;
             items.add(new SeatAvailabilityResponse(
                     seat.getId(), seat.getLabel(), seat.getRowLabel(), seat.getRowIndex(),
                     seat.getSeatNumber(), seat.getLayoutX(), seat.getLayoutY(),
                     seat.getRotationDegrees(), seat.getLayoutWidth(), seat.getLayoutHeight(),
-                    seat.getSection() == null ? null : seat.getSection().getName(), sectionId, seatPriceOrNull(event, seat), status));
+                    seat.getSection() == null ? null : seat.getSection().getName(), sectionId,
+                    owner == null ? seatPriceOrNull(event, seat) : null, status, ticketMissing));
         }
 
-        List<LayoutObjectResponse> layoutObjects = hall.getLayoutObjects().stream()
-                .map(LayoutObjectResponse::from)
-                .toList();
+        List<SeatMapObject> layoutObjects = SeatMapObject.forHall(hall, event.isSeatMap3d(), event.effectiveAppearance());
 
         List<SectionAvailabilityResponse> sections = hall.getSections().stream()
-                .map(section -> sectionAvailability(event, section, seatedTally, now))
+                .map(section -> sectionAvailability(event, section, seatedTally, now, closed))
                 .toList();
 
-        return new EventSeatMapResponse(eventId, hall.getId(), hall.getName(), hall.isSeated(),
+        if (closed) {
+            available = 0;
+            tables = tables.stream().map(t -> t.status() == SeatAvailabilityStatus.AVAILABLE
+                    ? new TableAvailability(t.offer(), SeatAvailabilityStatus.RESERVED, t.ticketMissing())
+                    : t).toList();
+        }
+
+        return new EventSeatMapResponse(eventId, hall.venue().getId(), hall.venue().getName(), hall.isSeated(),
                 hall.getLayoutWidth(), hall.getLayoutHeight(), seats.size(), available, reserved, booked,
-                items, layoutObjects, sections);
+                items, layoutObjects, sections, hall.getStagePoints(), properties.limitFor(event),
+                event.isSeatMap3d(), hall.getVenueStyle(), missing, tables);
+    }
+
+    private List<TableAvailability> tableAvailability(Event event, TablePlan plan, Instant now,
+                                                       Set<Long> stocked, Map<Long, SeatAvailabilityStatus> seats,
+                                                       boolean physicalOnly) {
+        var offers = plan.whole();
+        if (offers.isEmpty()) return List.of();
+        var taken = bookingRepository.activeTables(event.getId(), now).stream()
+                .collect(Collectors.toMap(BookingTable::getTableId, BookingTable::getStatus));
+        var passes = event.isExternalSeatTickets() ? ticketStock.assignedTableIds(event.getId()) : Set.<Long>of();
+        return offers.stream().map(offer -> {
+            boolean missing = event.isExternalSeatTickets() && (offer.singlePass()
+                    ? !passes.contains(offer.tableId()) : !stocked.containsAll(offer.seatIds()));
+            var active = taken.get(offer.tableId());
+            boolean closed = !physicalOnly && offer.price() == null;
+            boolean takenOrBlocked = active != null || missing || closed
+                    || offer.seatIds().stream().anyMatch(seats::containsKey);
+            var status = active == BookingSeatStatus.BOOKED ? SeatAvailabilityStatus.BOOKED
+                    : takenOrBlocked ? SeatAvailabilityStatus.RESERVED : SeatAvailabilityStatus.AVAILABLE;
+            return new TableAvailability(offer, status, missing);
+        }).toList();
     }
 
     private SectionAvailabilityResponse sectionAvailability(Event event, Section section,
-                                                            Map<Long, long[]> seatedTally, Instant now) {
+                                                            Map<Long, long[]> seatedTally, Instant now, boolean closed) {
         BigDecimal price = resolveSectionPrice(event, section);
         List<PointItem> points = section.getPoints();
         if (section.getBookingMode() == SectionBookingMode.GENERAL_ADMISSION) {
             int capacity = section.getCapacity() != null ? section.getCapacity() : 0;
             long confirmed = bookingRepository.sumConfirmedQuantityBySection(event.getId(), section.getId());
             long held = bookingRepository.sumReservedQuantityBySection(event.getId(), section.getId(), now);
-            long free = Math.max(0, capacity - (confirmed + held));
+            long free = closed ? 0 : Math.max(0, capacity - (confirmed + held));
             return new SectionAvailabilityResponse(section.getId(), section.getName(),
                     section.getBookingMode(), price, serviceFee(section), capacity, free, held,
-                    confirmed, section.getShapeKind(), points, section.getColor());
+                    confirmed, section.getShapeKind(), points, section.getColor(), 0);
         }
-        long[] tally = seatedTally.getOrDefault(section.getId(), new long[3]);
-        int capacity = (int) (tally[0] + tally[1] + tally[2]);
+        long[] tally = seatedTally.getOrDefault(section.getId(), new long[4]);
+        int capacity = (int) (tally[0] + tally[1] + tally[2] + tally[3]);
         return new SectionAvailabilityResponse(section.getId(), section.getName(),
-                section.getBookingMode(), price, serviceFee(section), capacity, tally[0], tally[1],
-                tally[2], section.getShapeKind(), points, section.getColor());
+                section.getBookingMode(), price, serviceFee(section), capacity, closed ? 0 : tally[0], tally[1],
+                tally[2], section.getShapeKind(), points, section.getColor(), tally[3]);
     }
 
     private Map<Long, SeatAvailabilityStatus> resolveActiveSeatStatuses(Long eventId, Instant now) {
@@ -994,7 +1270,7 @@ public class ReservationService {
         long confirmed = bookingRepository.sumConfirmedQuantity(eventId);
         long reserved = bookingRepository.sumReservedQuantity(eventId, now);
         int capacity = event.getHall().getCapacity();
-        long available = Math.max(0, capacity - (confirmed + reserved));
+        long available = event.openForBookingAt(now) ? Math.max(0, capacity - (confirmed + reserved)) : 0;
         boolean soldOut = capacity - confirmed <= 0;
         return new EventAvailabilityResponse(eventId, false, capacity,
                 confirmed, reserved, available, soldOut, generalAdmissionPrice(event));
@@ -1088,7 +1364,7 @@ public class ReservationService {
             return;
         }
         long confirmedUnits = bookingRepository.sumConfirmedQuantity(event.getId());
-        // Event capacity is derived from the hall: its seats plus every GA section's capacity.
+        // Hall capacity counts each chair once, plus chairless tables' guests and GA capacity.
         if (confirmedUnits >= event.getHall().getCapacity()) {
             event.setStatus(EventStatus.SOLD_OUT);
         }

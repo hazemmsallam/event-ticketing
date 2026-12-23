@@ -1,11 +1,15 @@
 package com.eventticketing.web.admin;
 
 import com.eventticketing.catalog.dto.CreateHallRequest;
+import com.eventticketing.catalog.dto.CreateHallLayoutRequest;
+import com.eventticketing.catalog.dto.HallLayoutResponse;
 import com.eventticketing.catalog.dto.HallResponse;
 import com.eventticketing.catalog.dto.HallSummaryResponse;
+import com.eventticketing.catalog.dto.UpdateHallImagesRequest;
 import com.eventticketing.catalog.dto.UpdateHallRequest;
 import com.eventticketing.catalog.dto.UpdateHallSeatsRequest;
 import com.eventticketing.catalog.dto.UpdateSeatLayoutRequest;
+import com.eventticketing.catalog.service.HallImageService;
 import com.eventticketing.catalog.service.HallService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -27,9 +31,11 @@ import java.util.List;
 public class HallController {
 
     private final HallService hallService;
+    private final HallImageService imageService;
 
-    public HallController(HallService hallService) {
+    public HallController(HallService hallService, HallImageService imageService) {
         this.hallService = hallService;
+        this.imageService = imageService;
     }
 
     @PostMapping
@@ -47,6 +53,28 @@ public class HallController {
         return hallService.get(id);
     }
 
+    @GetMapping("/{id}/layouts")
+    public List<HallLayoutResponse> layouts(@PathVariable Long id) {
+        return hallService.layouts(id);
+    }
+
+    @PostMapping("/{id}/layouts")
+    public ResponseEntity<HallLayoutResponse> newLayout(@PathVariable Long id,
+                                                       @Valid @RequestBody CreateHallLayoutRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(hallService.createLayout(id, request, false));
+    }
+
+    @PostMapping("/{id}/layouts/clone")
+    public ResponseEntity<HallLayoutResponse> cloneLayout(@PathVariable Long id,
+                                                         @Valid @RequestBody CreateHallLayoutRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(hallService.createLayout(id, request, true));
+    }
+
+    @PutMapping("/{id}/layouts/default")
+    public HallLayoutResponse setDefault(@PathVariable Long id) {
+        return hallService.setDefaultLayout(id);
+    }
+
     @PutMapping("/{id}")
     public HallResponse update(@PathVariable Long id, @Valid @RequestBody UpdateHallRequest request) {
         return hallService.update(id, request);
@@ -55,6 +83,11 @@ public class HallController {
     @PutMapping("/{id}/layout")
     public HallResponse updateLayout(@PathVariable Long id, @Valid @RequestBody UpdateSeatLayoutRequest request) {
         return hallService.updateLayout(id, request);
+    }
+
+    @PutMapping("/{id}/images")
+    public HallResponse updateImages(@PathVariable Long id, @Valid @RequestBody UpdateHallImagesRequest request) {
+        return imageService.updateImages(id, request);
     }
 
     @PutMapping("/{id}/seats")

@@ -16,9 +16,10 @@ public record PricingResponse(
         BigDecimal price,
         String color,
         SectionBookingMode bookingMode,
-        Integer capacity
+        Integer capacity,
+        long available
 ) {
-    public static PricingResponse from(EventPricing p) {
+    public static PricingResponse from(EventPricing p, long available) {
         var s = p.getSection();
         return new PricingResponse(
                 s.getId(),
@@ -26,6 +27,6 @@ public record PricingResponse(
                 p.getPrice(),
                 s.getColor(),
                 s.getBookingMode(),
-                s.getCapacity());
+                s.getCapacity(), available);
     }
 }

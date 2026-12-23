@@ -2,7 +2,6 @@ package com.eventticketing.catalog.dto;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 
 import java.util.List;
@@ -14,9 +13,10 @@ import java.util.List;
 public record UpdateHallSeatsRequest(
         @NotNull @Min(320) Integer layoutWidth,
         @NotNull @Min(240) Integer layoutHeight,
-        @NotEmpty @Valid List<SeatEditItem> seats,
+        /** An empty list is valid for a room that has no seats yet. */
+        @NotNull @Valid List<SeatEditItem> seats,
         /**
-         * Full desired set of non-bookable layout objects (tables, …). {@code null} leaves the
+         * Full desired set of layout objects (tables, …). {@code null} leaves the
          * hall's existing objects untouched (older clients that don't manage tables); an empty
          * list clears them; otherwise the service reconciles create/update/delete like seats.
          */
@@ -24,8 +24,32 @@ public record UpdateHallSeatsRequest(
         /**
          * Full desired set of hall sections. {@code null} leaves existing sections untouched; a
          * list (possibly empty) is reconciled create/update/delete. Seats reference these by
-         * {@link SeatEditItem#sectionId()} (matched to a section's id, or a client draft key).
+         * {@link SeatEditItem#sectionKey()} matching the submitted section client key.
          */
-        @Valid List<SectionItem> sections
+        @Valid List<SectionItem> sections,
+        /** Omitted/null keeps the stage. An empty list restores the default. */
+        List<PointItem> stagePoints,
+        @jakarta.validation.constraints.Pattern(regexp = "(GOLD|ROSE|NIGHT|AUDITORIUM)-(GOLD|SILVER)") String venueStyle,
+        /** Acknowledges the impact on linked events. Never skips reservation or inventory checks. */
+        Boolean confirmTableChanges,
+        /** Omit to keep the physical plan. An explicit list replaces it. */
+        @Valid @jakarta.validation.constraints.Size(max = 500)
+        List<@NotNull StandItem> stands
 ) {
+    public UpdateHallSeatsRequest(Integer width, Integer height, List<SeatEditItem> seats,
+                                  List<LayoutObjectItem> objects, List<SectionItem> sections,
+                                  List<PointItem> stagePoints, String venueStyle, Boolean confirmTableChanges) {
+        this(width, height, seats, objects, sections, stagePoints, venueStyle, confirmTableChanges, null);
+    }
+
+    public UpdateHallSeatsRequest(Integer width, Integer height, List<SeatEditItem> seats,
+                                  List<LayoutObjectItem> objects, List<SectionItem> sections,
+                                  List<PointItem> stagePoints, String venueStyle) {
+        this(width, height, seats, objects, sections, stagePoints, venueStyle, null);
+    }
+
+    public UpdateHallSeatsRequest(Integer width, Integer height, List<SeatEditItem> seats,
+                                  List<LayoutObjectItem> objects, List<SectionItem> sections) {
+        this(width, height, seats, objects, sections, null, null);
+    }
 }

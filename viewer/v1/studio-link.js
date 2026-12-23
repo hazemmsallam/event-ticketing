@@ -1,0 +1,233 @@
+import {layoutSeatingTiers} from './seating-tiers.js';
+
+// The host supplies only geometry and seat identity. Never infer a seat ID
+// from a label, table number, instance index or pricing category.
+export function studioFromHall(layout){
+    const W=layout.layoutWidth,H=layout.layoutHeight;
+    if(!Number.isFinite(W)||!Number.isFinite(H)||W<=0||H<=0||W>12000||H>12000)
+        throw Error('Invalid room bounds');
+    const ids=new Set(),objects=[];
+    let next=0;
+    function make(kind,name,x,y,w,h,extra={}){
+        const o={kind,name,x,y,w,h,id:next++,angle:0,color:'#475268',pattern:'flat',rows:1,cols:1,count:1,chairs:6,bend:0,...extra};
+        objects.push(o);
+        return o;
+    }
+    function polygon(kind,name,points,extra){
+        const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
+        const x=Math.min(...xs),y=Math.min(...ys),w=Math.max(1,Math.max(...xs)-x),h=Math.max(1,Math.max(...ys)-y);
+        return make(kind,name,x,y,w,h,{...extra,points:points.map(p=>[(p.x-x)/w,(p.y-y)/h])});
+    }
+    if(layout.stagePoints?.length)polygon('stage','Stage',layout.stagePoints,{color:'#30364c'});
+    const groups=layout.sections.map((section,i)=>({section,i,seats:[],tables:[]}));
+    const loose={seats:[],tables:[]};
+    const byKey=new Map(),byName=new Map();
+    for(const group of groups){
+        const {clientKey,name}=group.section;
+        if(clientKey)byKey.set(clientKey,group);
+        byName.set(name,byName.has(name)?null:group);
+    }
+    layout.seats.forEach(seat=>{
+        if(!Number.isSafeInteger(seat.seatId)||seat.seatId<1||ids.has(seat.seatId))
+            throw Error('Invalid seat ID');
+        ids.add(seat.seatId);
+        const group=seat.sectionKey?byKey.get(seat.sectionKey):byName.get(seat.sectionName);
+        (group||loose).seats.push(seat);
+    });
+    // Android v1 already passes viewerData on layout objects through to us.
+    // This zero-footprint transport record is not furniture or a pick target.
+    const viewerData=layout.layoutObjects.find(t=>t.objectType==='SEATING_TIERS')?.viewerData;
+    const config=viewerData?.sections||{};
+    // A stand owns geometry only. The seat's section key still owns its
+    // colour, label, camera target and price, even across multiple stands.
+    const stands=viewerData?.stands??[],standKeys=new Set(),standSeats=new Map();
+    for(const stand of stands){
+        if(!stand.key||standKeys.has(stand.key)||!Array.isArray(stand.seatIds))
+            throw Error('Invalid stand key or membership');
+        standKeys.add(stand.key);
+        for(const id of stand.seatIds){
+            if(!ids.has(id)||standSeats.has(id))throw Error('Invalid stand seat ID');
+            standSeats.set(id,stand);
+        }
+    }
+    const offers=new Map();
+    for(const offer of layout.tables??[]){
+        if(!Number.isSafeInteger(offer.tableId)||offer.tableId<1||offers.has(offer.tableId))
+            throw Error('Invalid table ID');
+        if(offer.seatIds?.some(id=>standSeats.has(id)))throw Error('Ambiguous stand and table seat');
+        offers.set(offer.tableId,offer);
+    }
+    const seenTables=new Set();
+    layout.layoutObjects.forEach(t=>{
+        if(t.objectType==='SEATING_TIERS')return;
+        if(t.objectType!=='TABLE'){
+            make('gate',t.label||t.objectType,t.layoutX,t.layoutY,t.layoutWidth,t.layoutDepth,
+                {angle:t.rotationDegrees,source:t});
+            return;
+        }
+        const offer=offers.get(t.id);
+        if(offer){
+            if(seenTables.has(t.id))throw Error('Ambiguous table ID');
+            seenTables.add(t.id);
+            const owner=byKey.get('section:'+offer.sectionId);
+            if(owner){
+                owner.tables.push(t);
+                return;
+            }
+        }
+        const x=t.layoutX+t.layoutWidth/2,y=t.layoutY+t.layoutDepth/2;
+        const group=groups.find(g=>insideZone(g.section.points||[],{x,y}));
+        const matching=[...groups,loose].filter(g=>t.label&&g.seats.some(s=>s.rowLabel===t.label));
+        (group||(matching.length===1?matching[0]:loose)).tables.push(t);
+    });
+    if(seenTables.size!==offers.size)throw Error('Missing table geometry');
+    if(loose.tables.length||loose.seats.length)groups.push(loose);
+    for(const group of groups.flatMap(g=>cameraZones(g,standSeats))){
+        const {section,seats,tables}=group;
+        const corners=[...seats,...tables].flatMap(t=>[{x:t.layoutX,y:t.layoutY},
+            {x:t.layoutX+t.layoutWidth,y:t.layoutY+(t.layoutHeight??t.layoutDepth)}]);
+        const bounded=section?.points?.length>=3;
+        const points=bounded?section.points:corners.length?corners:[{x:0,y:0},{x:layout.layoutWidth,y:layout.layoutHeight}];
+        const o=polygon('section',section?.name||'Unassigned',points,{
+            color:/^#[0-9a-f]{6}$/i.test(section?.color)?section.color:'#64748b',
+            imported:true,unassigned:!section,source:section,manual:[],loose:[],pattern:'rect'
+        });
+        if(group.stand)o.zoneStand=group.stand.key;
+        if(!bounded)delete o.points;
+        const linked=new Map(),members=new Map();
+        for(const [i,t] of tables.entries()){
+            const offer=offers.get(t.id);
+            const spec={num:i+1,source:t,shape:t.shape,x:t.layoutX+t.layoutWidth/2-o.x,y:t.layoutY+t.layoutDepth/2-o.y,
+                tableId:offer?.tableId,display:offer?.label,w:t.layoutWidth,d:t.layoutDepth,size:12,count:0,members:[]};
+            o.manual.push(spec);
+            if(offer){
+                for(const id of offer.seatIds??[])members.set(id,spec);
+            }else if(t.label)linked.set(t.label,linked.has(t.label)?null:spec);
+        }
+        // Older maps display "9" on the table and use e.g. "B9" for the row.
+        // Never infer across sections or where more than one row shares that suffix.
+        const aliases=new Map();
+        if(section)for(const row of new Set(seats.map(s=>s.rowLabel))){
+            const number=/^[^0-9]+([0-9]+)$/.exec(row)?.[1];
+            if(number&&linked.has(number))aliases.set(number,aliases.has(number)?null:row);
+        }
+        for(const [number,row] of aliases){
+            if(row&&!linked.has(row)&&!seats.some(s=>s.rowLabel===number))linked.set(row,linked.get(number));
+        }
+        for(const seat of seats){
+            const spec=standSeats.has(seat.seatId)?null:members.get(seat.seatId)??linked.get(seat.rowLabel);
+            const s={seatId:seat.seatId,label:seat.label,rowLabel:seat.rowLabel,
+                x:seat.layoutX-o.x,y:seat.layoutY-o.y,w:seat.layoutWidth,h:seat.layoutHeight,rotation:seat.rotationDegrees};
+            if(spec){
+                s.x-=spec.x;s.y-=spec.y;
+                spec.members.push(s);spec.size=s.w;spec.count++;
+            }else o.loose.push(s);
+        }
+    }
+    const layoutGroups=objects.map(group);
+    const groups3d=standSeats.size?splitStands(layoutGroups,stands,standSeats,polygon):layoutGroups;
+    const screens=layout.layoutObjects.filter(t=>t.objectType==='SCREEN');
+    const legacyArena=screens.some(t=>t.label==='BOOTH');
+    for(const g of groups3d){
+        if(g.o.kind!=='section'||g.o.unassigned||g.o.standKey)continue;
+        const section=g.o.source;
+        layoutSeatingTiers(g,config[section.clientKey]??section.tiering,legacyArena);
+    }
+    // Adding a stand to a ballroom should not also replace its room style.
+    const arena=screens.some(t=>t.label==='STAND')||legacyArena&&groups3d.some(g=>g.tiers?.length);
+    const stage=groups3d.find(g=>g.o.kind==='stage');
+    if(arena&&stage)orientRig(stage,W,H);
+    return {W,H,groups:groups3d,layoutGroups,venueStyle:layout.venueStyle,arena,appearance:viewerData?.appearance};
+}
+
+// When one unbounded price section spans disconnected stands, zoom and
+// seat preview must stay on the touched stand, not in the space between them.
+function cameraZones(g,standSeats){
+    if(!standSeats.size||!g.seats.length||g.section?.points?.length>=3)return [g];
+    const zones=new Map();
+    if(g.tables.length)zones.set(undefined,{...g,seats:[]});
+    for(const seat of g.seats){
+        const stand=standSeats.get(seat.seatId);
+        if(!zones.has(stand))zones.set(stand,{stand,section:g.section,seats:[],tables:[]});
+        zones.get(stand).seats.push(seat);
+    }
+    return [...zones.values()];
+}
+
+// Build each platform once from the entire physical row, independently of
+// the sales boundaries. Keep ordinary floor chairs, tables and GA in place.
+function splitStands(layoutGroups,stands,standSeats,polygon){
+    const physical=[],byId=new Map();
+    for(const g of layoutGroups){
+        const floor=g.chairs.filter(seat=>{
+            if(!standSeats.has(seat.seatId))return true;
+            byId.set(seat.seatId,{seat,o:g.o});
+            return false;
+        });
+        if(floor.length===g.chairs.length)physical.push(g);
+        else if(floor.length||g.tables.length)physical.push({...g,chairs:floor});
+    }
+    for(const stand of stands){
+        if(!stand.seatIds.length)continue;
+        if(!(stand.points?.length>=3)||stand.tiering?.mode!=='TIERED')throw Error('Invalid stand geometry');
+        const o=polygon('section',stand.name,stand.points,{standKey:stand.key,source:stand});
+        o.loose=stand.seatIds.map(id=>{
+            const {o:owner,seat}=byId.get(id);
+            return {...seat,x:seat.x+owner.x-o.x,y:seat.y+owner.y-o.y,
+                section:owner.source,color:owner.color};
+        });
+        const platform=group(o);
+        layoutSeatingTiers(platform,stand.tiering);
+        for(const chair of platform.chairs){
+            const {seat}=byId.get(chair.seatId);
+            seat.elevation=chair.elevation;
+            seat.rotation=chair.rotation;
+        }
+        physical.push(platform);
+    }
+    return physical;
+}
+
+// Align the lighting truss and the Inside camera with the wall behind the
+// stage. Keep the original world polygon for the extruded stage and its rim.
+function orientRig({o,path},W,H){
+    const cx=o.x+o.w/2,cy=o.y+o.h/2;
+    const dx=cx/W-.5,dy=cy/H-.5;
+    o.angle=Math.abs(dx)>Math.abs(dy)?(dx<0?-90:90):(dy<0?0:180);
+    if(!o.angle)return;
+    const {w,h}=o;
+    for(const p of path){
+        const {x,y}=p;
+        if(o.angle===-90){p.x=h-y;p.y=x;}
+        else if(o.angle===90){p.x=y;p.y=w-x;}
+        else{p.x=w-x;p.y=h-y;}
+    }
+    if(Math.abs(o.angle)===90){
+        o.w=h;o.h=w;o.x=cx-h/2;o.y=cy-w/2;
+    }
+}
+
+function zoneRect(x,y,w,h){return [{x,y},{x:x+w,y},{x:x+w,y:y+h},{x,y:y+h}];}
+export function insideZone(points,p){
+    let hit=false;
+    for(let i=0,j=points.length-1;i<points.length;j=i++){
+        const a=points[i],b=points[j];
+        if((a.y>p.y)!==(b.y>p.y)&&p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x)hit=!hit;
+    }
+    return hit;
+}
+export function rotate(o,x,y){
+    const a=o.angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+    return {x:o.x+o.w/2+(x-o.w/2)*c-(y-o.h/2)*s,y:o.y+o.h/2+(x-o.w/2)*s+(y-o.h/2)*c};
+}
+function group(o){
+    const path=o.points?o.points.map(([u,v])=>({x:u*o.w,y:v*o.h})):zoneRect(0,0,o.w,o.h);
+    const chairs=[...(o.loose||[])],tables=[];
+    for(const t of o.manual||[]){
+        const label='table:'+t.num;
+        tables.push({x:t.x-t.w/2,y:t.y-t.d/2,w:t.w,d:t.d,shape:t.shape,label,tableId:t.tableId,
+            rotation:t.source.rotationDegrees,display:t.display||t.source.label?.replace(/^[A-Z]+:/,'')||String(t.num)});
+        for(const seat of t.members)chairs.push({...seat,x:t.x+seat.x,y:t.y+seat.y,rowLabel:label});
+    }
+    return {o,path,points:path.map(p=>rotate(o,p.x,p.y)),chairs,tables};
+}

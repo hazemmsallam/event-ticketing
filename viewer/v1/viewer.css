@@ -1,0 +1,74 @@
+:root {
+    color-scheme:dark; font:500 13px/1.35 system-ui,sans-serif; color:#fff4e5;
+    height:100%; background:#261f2d radial-gradient(ellipse at 50% 46%,#865a43,#422d32 57%,#211c29);
+}
+* { box-sizing:border-box }
+body {
+    position:fixed; inset:0; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+    margin:0; overflow:hidden; overscroll-behavior:none; user-select:none;
+}
+nav {
+    display:flex; justify-self:center; gap:2px; padding:3px; margin:5px 0 0;
+    background:#100d19b8; border:1px solid #ffe2ba2b; border-radius:15px
+}
+button {
+    display:inline-flex; align-items:center; justify-content:center; gap:6px; cursor:pointer;
+    border:0; border-radius:11px; background:transparent; color:#f4dcc6;
+    min-height:39px; padding:0 clamp(9px,4vw,22px); font:inherit; font-weight:650;
+}
+button[aria-pressed=true] { background:#ff923d; color:#23110d; box-shadow:0 2px 14px #ff872634 }
+button:focus-visible { outline:2px solid white }
+button svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round }
+#stage3[hidden],#face3[hidden],nav.seated button:not(#stage3):not(#face3) { display:none }
+#stage3 {
+    padding:0 11px; color:#ffcf91; background:#352638;
+    border:1px solid #f4b76566; touch-action:manipulation;
+}
+nav.seated #stage3 { color:#23110d; background:#ff923d }
+nav.seated #stage3 svg,#stage3.standing svg { display:none }
+#face3 { touch-action:manipulation }
+@media(max-width:500px) {
+    nav:has(#stage3:not([hidden])) button:not(#stage3) { padding-inline:clamp(5px,2.3vw,11px) }
+}
+@media(max-width:395px) {
+    nav:has(#stage3:not([hidden])) button:not(#stage3) svg { display:none }
+}
+@media(max-width:315px) {
+    #stage3 svg { display:none }
+    #stage3 { padding-inline:7px }
+}
+#scene { position:relative; touch-action:none; overflow:hidden }
+/* The visual pin shares the map's tap/drag recognizer and the Spot view button.
+   Its tip tracks the projected ground point, including during a pinch or pan. */
+.spot-pin {
+    position:absolute; z-index:2; pointer-events:none; width:46px; height:48px;
+    transform:translate(-50%,-88%); filter:drop-shadow(0 2px 3px #1b0c0780);
+}
+.spot-pin.below { transform:translate(-50%,-12%) rotate(180deg) }
+.spot-pin::before {
+    content:""; position:absolute; top:4px; left:7px; width:32px; height:32px;
+    box-sizing:border-box; border:2px solid #fff5e6; border-radius:50% 50% 50% 4px;
+    background:#ff923d; transform:rotate(-45deg);
+}
+.spot-pin::after {
+    content:""; position:absolute; top:13px; left:16px; width:14px; height:14px;
+    background:radial-gradient(circle,#271921 0 33%,#fff5e6 36% 55%,#271921 58%);
+    border-radius:90% 12%; transform:rotate(45deg);
+}
+#scene.theatre { background:radial-gradient(ellipse at 50% 47%,#fffcf4,#f0e5d4) }
+#scene.theatre.eye-level { background:linear-gradient(#9ebacf,#ffe6c1 60%,#e0c6a4 60%,#e6c49a) }
+canvas { position:absolute; inset:0; display:block; width:100%; height:100% }
+#help3 { margin:0; padding:4px 8px 10px; text-align:center; font-size:12px; color:#ead7ca }
+#status {
+    pointer-events:none; position:absolute; bottom:64px; left:50%; transform:translateX(-50%);
+    background:#17131de8; border:1px solid #fff2dd55; border-radius:12px;
+    max-width:90%; width:max-content; padding:7px 14px; text-align:center; overflow-wrap:anywhere;
+}
+@media(max-width:500px) {
+    #help3 { min-height:40px; display:grid; align-items:center; padding-bottom:4px }
+}
+@media(max-width:320px),(max-height:250px) {
+    button { padding-inline:10px; min-height:32px }
+    button svg,#help3 { display:none }
+    #status { top:48px; bottom:auto }
+}

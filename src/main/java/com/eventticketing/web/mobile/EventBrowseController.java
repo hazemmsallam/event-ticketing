@@ -29,7 +29,7 @@ public class EventBrowseController {
         this.reservationService = reservationService;
     }
 
-    /** Events open to booking (PUBLISHED / SOLD_OUT). */
+    /** Published and sold-out events that have not ended. */
     @GetMapping("/available")
     public List<EventSummaryResponse> listAvailable() {
         return eventService.listAvailable();

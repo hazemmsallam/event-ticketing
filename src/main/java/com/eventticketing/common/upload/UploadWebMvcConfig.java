@@ -34,6 +34,7 @@ public class UploadWebMvcConfig implements WebMvcConfigurer {
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/uploads/**")
                 .allowedOriginPatterns("*")
-                .allowedMethods("GET");
+                .allowedMethods("GET", "HEAD")
+                .exposedHeaders("Accept-Ranges", "Content-Range");
     }
 }

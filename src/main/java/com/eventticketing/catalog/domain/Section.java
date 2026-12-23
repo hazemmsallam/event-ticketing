@@ -1,6 +1,7 @@
 package com.eventticketing.catalog.domain;
 
 import com.eventticketing.catalog.dto.PointItem;
+import com.eventticketing.catalog.dto.SectionTiering;
 import com.eventticketing.common.domain.BaseEntity;
 import jakarta.persistence.Column;
 import java.math.BigDecimal;
@@ -79,6 +80,11 @@ public class Section extends BaseEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "points", nullable = false, columnDefinition = "json")
     private List<PointItem> points = new ArrayList<>();
+
+    /** Optional 3D presentation. Chair coordinates, identity and inventory stay on the seats. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "tiering", columnDefinition = "json")
+    private SectionTiering tiering;
 
     /** Optional display colour (hex, e.g. "#2E75DC") so 2D/3D views can distinguish sections. */
     @Column(name = "color", length = 16)

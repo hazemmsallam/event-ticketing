@@ -2,6 +2,7 @@ package com.eventticketing.catalog.dto;
 
 import com.eventticketing.catalog.domain.Event;
 import com.eventticketing.catalog.domain.EventStatus;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.time.Instant;
 import java.util.LinkedHashSet;
@@ -24,11 +25,25 @@ public record EventResponse(
         Instant endAt,
         EventStatus status,
         int maxCapacity,
+        int maxTicketsPerBooking,
+        boolean seatMap3d,
         OrganizerResponse organizer,
         HallSummaryResponse hall,
-        List<PricingResponse> pricing
-) {
-    public static EventResponse from(Event e, List<PricingResponse> pricing) {
+        List<PricingResponse> pricing,
+        List<com.eventticketing.reservation.dto.TableAvailability> tables,
+        Long layoutId,
+        String layoutName,
+        @JsonInclude(JsonInclude.Include.NON_NULL) LayoutEdit layoutEdit
+) implements VenuePresentation {
+    public record LayoutEdit(String blockReason, boolean importedTickets, int tableOverrides) {}
+
+    public static EventResponse from(Event e, List<PricingResponse> pricing, int limit) {
+        return from(e, pricing, limit, List.of(), null);
+    }
+
+    public static EventResponse from(Event e, List<PricingResponse> pricing, int limit,
+                                     List<com.eventticketing.reservation.dto.TableAvailability> tables,
+                                     LayoutEdit layoutEdit) {
         return new EventResponse(
                 e.getId(),
                 e.getName(),
@@ -42,9 +57,11 @@ public record EventResponse(
                 e.getEndAt(),
                 e.getStatus(),
                 e.getMaxCapacity(),
+                limit,
+                e.isSeatMap3d(),
                 OrganizerResponse.from(e.getOrganizer()),
                 HallSummaryResponse.from(e.getHall()),
-                pricing
+                pricing, tables, e.getHall().getId(), e.getHall().getLayoutName(), layoutEdit
         );
     }
 }

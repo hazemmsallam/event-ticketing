@@ -3,10 +3,14 @@ package com.eventticketing.catalog.dto;
 import com.eventticketing.catalog.domain.Event;
 import com.eventticketing.catalog.domain.EventPricing;
 import com.eventticketing.catalog.domain.EventStatus;
+import com.eventticketing.catalog.domain.SectionBookingMode;
+import com.eventticketing.catalog.service.TablePlan;
 
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.Comparator;
+import java.util.Objects;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -29,12 +33,13 @@ public record EventSummaryResponse(
         String hallName,
         String hallAddress,
         boolean seated,
-        BigDecimal startingPrice
-) {
+        BigDecimal startingPrice,
+        boolean seatMap3d,
+        Long layoutId,
+        String layoutName
+) implements VenuePresentation {
     public static EventSummaryResponse from(Event e) {
-        EventPricing cheapest = e.getPricing().stream()
-                .min(Comparator.comparing(EventPricing::getPrice))
-                .orElse(null);
+        var venue = e.getHall().venue();
         return new EventSummaryResponse(
                 e.getId(),
                 e.getName(),
@@ -46,11 +51,31 @@ public record EventSummaryResponse(
                 e.getStartAt(),
                 e.getEndAt(),
                 e.getStatus(),
-                e.getHall().getId(),
-                e.getHall().getName(),
-                e.getHall().getAddress(),
+                venue.getId(),
+                venue.getName(),
+                venue.getAddress(),
                 e.getHall().isSeated(),
-                cheapest == null ? null : cheapest.getPrice()
+                startingPrice(e),
+                e.isSeatMap3d(),
+                e.getHall().getId(),
+                e.getHall().getLayoutName()
         );
+    }
+
+    private static BigDecimal startingPrice(Event event) {
+        // Without overrides every table inherits its section price. Avoid loading the layout.
+        if (event.getTableOverrides().isEmpty()) {
+            return event.getPricing().stream().map(EventPricing::getPrice).min(BigDecimal::compareTo).orElse(null);
+        }
+        TablePlan plan = new TablePlan(event);
+        var standalone = event.getHall().getSeats().stream()
+                .filter(s -> s.getSection() != null && plan.individual(s.getId()))
+                .map(s -> s.getSection().getId()).collect(Collectors.toSet());
+        var sections = event.getPricing().stream().filter(p ->
+                        p.getSection().getBookingMode() == SectionBookingMode.GENERAL_ADMISSION
+                                || standalone.contains(p.getSection().getId()))
+                .map(EventPricing::getPrice);
+        return Stream.concat(sections, plan.whole().stream().map(TableOffer::price))
+                .filter(Objects::nonNull).min(BigDecimal::compareTo).orElse(null);
     }
 }

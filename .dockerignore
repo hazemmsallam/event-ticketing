@@ -3,3 +3,7 @@ target/
 .idea/
 *.iml
 *.log
+# Viewer source and self-contained local previews stay out of the build context.
+viewer/
+src/main/resources/static/viewer/
+docs/

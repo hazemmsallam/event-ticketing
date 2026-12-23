@@ -8,9 +8,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.util.Optional;
+
 /**
- * Orchestrates payment across two short transactions with the external charge in between, so a
- * database transaction is never held open across the network call to the gateway:
+ * Orchestrates payment in short transactions, with gateway calls outside those transactions.
  *
  * <ol>
  *   <li>{@code beginPayment} (txn): validate the hold, persist a Payment as INITIATED with the
@@ -18,10 +19,8 @@ import org.springframework.stereotype.Service;
  *   <li>{@code charge} (no txn): call the gateway with that attempt's idempotency key.</li>
  *   <li>{@code recordChargeIssued} (txn): persist the provider reference immediately.</li>
  *   <li>{@code applyPaymentResult} (txn): record the outcome and confirm the booking.</li>
+ *   <li>If the booking became unavailable during the charge, claim and issue its refund.</li>
  * </ol>
- *
- * If step 3 never runs (crash, DB failure) the Payment stays INITIATED and the reconciliation
- * job later confirms or refunds it — the charge is never silently lost.
  */
 @Service
 public class PaymentService {
@@ -57,6 +56,33 @@ public class PaymentService {
             reservationService.recordChargeIssued(ctx.paymentId(), result.reference());
         }
 
-        return reservationService.applyPaymentResult(ctx.paymentId(), result);
+        try {
+            return reservationService.applyPaymentResult(ctx.paymentId(), result);
+        } catch (BusinessRuleException unavailable) {
+            // The confirmation transaction has rolled back. Recheck eligibility under the
+            // event lock and commit REFUND_PENDING before contacting the provider.
+            if (!result.success()) throw unavailable;
+            var decision = reservationService.reconcile(ctx.paymentId(), Optional.of(result));
+            if (!decision.refundNeeded()) throw unavailable;
+            refund(ctx.paymentId(), decision.reference());
+            throw new BusinessRuleException("The booking is no longer available. Your payment was refunded.");
+        }
+    }
+
+    private void refund(Long paymentId, String reference) {
+        try {
+            if (reference == null || reference.isBlank()) {
+                throw new IllegalStateException("Missing charge reference");
+            }
+            paymentGateway.refund(reference);
+            reservationService.markRefunded(paymentId, reference);
+        } catch (RuntimeException ex) {
+            // A timeout can mean the provider already processed the refund. Preserve the
+            // claim for investigation and avoid issuing a second refund in this request.
+            log.error("Refund could not be confirmed for payment {} ({})", paymentId, ex.getClass().getSimpleName());
+            reservationService.recordReconcileFailure(paymentId, "Refund could not be confirmed.");
+            throw new BusinessRuleException(
+                    "The booking is unavailable and the refund is unconfirmed. Contact support with your booking number.");
+        }
     }
 }
