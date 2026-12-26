@@ -6,7 +6,7 @@ seats at a time, and confirm with payment. Seats stay reserved only until a hold
 payment completes, and the system guarantees the same seat can never be double-booked for the
 same event.
 
-Built as a **modular monolith** with Spring Boot 3 / Java 21 on **MySQL 8**. There is no cache and
+Built as a **modular monolith** with Spring Boot 3 / Java 25 on **MySQL 8**. There is no cache and
 no scheduled job: every read goes to MySQL, and lapsed holds are expired lazily.
 
 ---
@@ -100,23 +100,22 @@ No host JDK or Maven needed; the image builds the app itself.
 docker compose up --build
 ```
 
-This starts MySQL and the app together (with demo data). The app is on
+This starts MySQL and the app together. The app is on
 `http://localhost:8080`. Stop with `Ctrl+C`, or run detached with `-d`.
 
 ### Option B — run the app on the host
 
-Prerequisites: JDK 21, Maven, Docker (for MySQL only).
+Prerequisites: JDK 25, Maven, Docker (for MySQL only). Check that `mvn -v` reports Java 25.
 
 ```bash
 # 1. Start just MySQL
 docker compose up -d mysql
 
-# 2. Run the app (optionally seed demo data)
-SEED_DEMO_DATA=true mvn spring-boot:run
+# 2. Run the app
+mvn spring-boot:run
 ```
 
-Either way, Flyway creates the schema on first boot. With `SEED_DEMO_DATA=true` you get an
-organizer, a seated hall + a general-admission hall, and two published events to play with.
+Flyway creates the schema on first boot. A new database starts with an empty catalog.
 See `api-examples.http` for ready-to-run requests.
 
 Database connection is configurable via env vars: `DB_HOST`, `DB_PORT`, `DB_NAME`,
@@ -160,7 +159,6 @@ Interactive OpenAPI docs are served by SpringDoc once the app is running:
 |--------------------------------------|---------|---------|
 | `app.reservation.hold-duration`      | `PT10M` | How long a seat stays reserved before auto-release. |
 | `app.reservation.max-seats-per-booking` | `2`  | Max seats/tickets per booking. |
-| `app.seed-demo-data`                 | `false` | Seed the demo catalog on startup. |
 
 ## Testing
 
@@ -192,7 +190,7 @@ available and able to pull `mysql:8.0`.
 |--------|------|---------|
 | GET  | `/api/events/available` | Bookable events |
 | GET  | `/api/events/{id}` | Event detail |
-| GET  | `/api/events/{id}/seats` | Live seat map (seated) |
+| GET  | `/api/events/{id}/seats` | Live seat map (seated); `?seats=false` for prices and availability only |
 | GET  | `/api/events/{id}/availability` | Live capacity (non-seated) |
 | POST | `/api/bookings` | Hold seats / tickets |
 | GET  | `/api/bookings` | Customer booking history |

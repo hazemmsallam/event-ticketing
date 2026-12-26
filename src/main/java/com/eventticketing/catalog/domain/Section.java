@@ -47,8 +47,23 @@ import java.util.List;
 public class Section extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "hall_id", nullable = false)
+    @JoinColumn(name = "layout_id", nullable = false)
     private Hall hall;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "surface_id", nullable = false)
+    private LayoutSurface surface;
+
+    /** Retained for older response consumers. */
+    public List<String> additionalSurfaceKeys() { return List.of(); }
+
+    public boolean sellable() {
+        return bookingMode != SectionBookingMode.EMPTY;
+    }
+
+    public String surfaceKey() {
+        return surface == null || LayoutSurface.FLOOR.equals(surface.getKey()) ? null : surface.getKey();
+    }
 
     /** Free-text section name, e.g. "Royal", "Balcony Left". Dynamic — never a fixed enum. */
     @Column(name = "name", nullable = false, length = 120)
@@ -81,10 +96,15 @@ public class Section extends BaseEntity {
     @Column(name = "points", nullable = false, columnDefinition = "json")
     private List<PointItem> points = new ArrayList<>();
 
-    /** Optional 3D presentation. Chair coordinates, identity and inventory stay on the seats. */
+    /** Legacy floor presentation only. Physical surfaces own their step settings. */
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "tiering", columnDefinition = "json")
     private SectionTiering tiering;
+
+    public SectionTiering presentationTiering() {
+        if (surfaceKey() == null) return tiering;
+        return bookingMode == SectionBookingMode.GENERAL_ADMISSION ? surface.asStand().admissionTiering() : null;
+    }
 
     /** Optional display colour (hex, e.g. "#2E75DC") so 2D/3D views can distinguish sections. */
     @Column(name = "color", length = 16)

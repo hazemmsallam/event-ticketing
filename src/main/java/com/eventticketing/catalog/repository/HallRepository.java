@@ -3,6 +3,7 @@ package com.eventticketing.catalog.repository;
 import com.eventticketing.catalog.domain.Hall;
 import com.eventticketing.catalog.dto.HallLayoutResponse;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -11,21 +12,34 @@ import java.util.List;
 import java.util.Optional;
 
 public interface HallRepository extends JpaRepository<Hall, Long> {
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select a from ArchitectureTemplate a where a.code = :code")
+    Optional<com.eventticketing.catalog.domain.ArchitectureTemplate> lockTemplate(String code);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select h from Hall h where h.venue.id = :venueId order by h.id")
+    List<Hall> lockVenueLayouts(Long venueId);
+
+    @Override
+    @EntityGraph(attributePaths = "venue")
+    Optional<Hall> findById(Long id);
+
     /** Serialize seat identity edits with verification of imported tickets. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select h from Hall h where h.id = :id")
     Optional<Hall> findByIdForUpdate(Long id);
 
-    @Query("select h from Hall h left join fetch h.defaultLayout where h.layoutParent is null order by h.id")
+    @Query("select h from Hall h join fetch h.venue v left join fetch v.defaultLayout where h.id = v.id order by h.id")
     List<Hall> findVenues();
 
-    @Query("select coalesce(h.layoutParent.id, h.id) from Hall h where h.id = :id")
+    @Query("select h.venue.id from Hall h where h.id = :id")
     Optional<Long> findVenueId(Long id);
 
-    boolean existsByLayoutParentId(Long hallId);
+    @Query("select count(h) > 0 from Hall h where h.venue.id = :hallId and h.id <> :hallId")
+    boolean hasAdditionalLayouts(Long hallId);
 
     @Query("""
-            select count(h) from Hall h where (h.id = :hallId or h.layoutParent.id = :hallId)
+            select count(h) from Hall h where h.venue.id = :hallId
             and lower(h.layoutName) = lower(:name)
             """)
     long countLayoutName(Long hallId, String name);
@@ -33,19 +47,18 @@ public interface HallRepository extends JpaRepository<Hall, Long> {
     // Avoid materializing thousands of chairs for each choice in the layout selector.
     @Query("""
             select new com.eventticketing.catalog.dto.HallLayoutResponse(
-                h.id, coalesce(h.layoutParent.id, h.id), h.layoutName,
+                h.id, root.id, h.layoutName,
                 case when h.id = coalesce(root.defaultLayout.id, root.id) then true else false end,
                 h.capacity, (select count(s) from Seat s where s.hall = h),
-                (select count(t) from LayoutObject t where t.hall = h
-                    and t.objectType = com.eventticketing.catalog.domain.LayoutObjectType.TABLE),
+                (select count(t) from VenueTable t where t.hall = h),
                 case when exists (select e.id from Event e where e.hall = h) then true else false end)
-            from Hall h join Hall root on root.id = coalesce(h.layoutParent.id, h.id)
+            from Hall h join h.venue root
             where root.id = :hallId order by h.id
             """)
     List<HallLayoutResponse> listLayouts(Long hallId);
 
     /** Detect removal of the last chairless table even when the incoming object list is empty. */
-    @Query("select count(t) from LayoutObject t where t.hall.id = :hallId and t.objectType = com.eventticketing.catalog.domain.LayoutObjectType.TABLE")
+    @Query("select count(t) from VenueTable t where t.hall.id = :hallId")
     long countTables(Long hallId);
 
     interface GaCapacity {

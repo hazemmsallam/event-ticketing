@@ -1,6 +1,7 @@
 package com.eventticketing.catalog.service;
 
 import com.eventticketing.catalog.dto.PointItem;
+import com.eventticketing.catalog.domain.Seat;
 
 import java.awt.geom.Area;
 import java.awt.geom.Path2D;
@@ -46,11 +47,20 @@ public final class SectionGeometry {
         if (points == null || points.size() < 3) {
             return false;
         }
-        var transform = AffineTransform.getRotateInstance(Math.toRadians(rotation),
-                x + width / 2, y + height / 2);
-        var outside = new Area(transform.createTransformedShape(new Rectangle2D.Double(x, y, width, height)));
+        var outside = footprint(x, y, width, height, rotation);
         outside.subtract(sectionArea(points));
         return outside.isEmpty();
+    }
+
+    static Area footprint(Seat seat) {
+        return footprint(seat.getLayoutX(), seat.getLayoutY(), seat.getLayoutWidth(),
+                seat.getLayoutHeight(), seat.getRotationDegrees());
+    }
+
+    private static Area footprint(double x, double y, double width, double height, double rotation) {
+        var transform = AffineTransform.getRotateInstance(Math.toRadians(rotation),
+                x + width / 2, y + height / 2);
+        return new Area(transform.createTransformedShape(new Rectangle2D.Double(x, y, width, height)));
     }
 
     static Area sectionArea(List<PointItem> points) {

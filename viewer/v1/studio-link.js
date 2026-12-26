@@ -86,7 +86,7 @@ export function studioFromHall(layout){
         const {section,seats,tables}=group;
         const corners=[...seats,...tables].flatMap(t=>[{x:t.layoutX,y:t.layoutY},
             {x:t.layoutX+t.layoutWidth,y:t.layoutY+(t.layoutHeight??t.layoutDepth)}]);
-        const bounded=section?.points?.length>=3;
+        const bounded=!group.shared&&section?.points?.length>=3;
         const points=bounded?section.points:corners.length?corners:[{x:0,y:0},{x:layout.layoutWidth,y:layout.layoutHeight}];
         const o=polygon('section',section?.name||'Unassigned',points,{
             color:/^#[0-9a-f]{6}$/i.test(section?.color)?section.color:'#64748b',
@@ -125,7 +125,8 @@ export function studioFromHall(layout){
         }
     }
     const layoutGroups=objects.map(group);
-    const groups3d=standSeats.size?splitStands(layoutGroups,stands,standSeats,polygon):layoutGroups;
+    // A vacant surface contributes geometry even without a single bookable seat.
+    const groups3d=stands.length?splitStands(layoutGroups,stands,standSeats,polygon):layoutGroups;
     const screens=layout.layoutObjects.filter(t=>t.objectType==='SCREEN');
     const legacyArena=screens.some(t=>t.label==='BOOTH');
     for(const g of groups3d){
@@ -137,13 +138,17 @@ export function studioFromHall(layout){
     const arena=screens.some(t=>t.label==='STAND')||legacyArena&&groups3d.some(g=>g.tiers?.length);
     const stage=groups3d.find(g=>g.o.kind==='stage');
     if(arena&&stage)orientRig(stage,W,H);
-    return {W,H,groups:groups3d,layoutGroups,venueStyle:layout.venueStyle,arena,appearance:viewerData?.appearance};
+    return {W,H,groups:groups3d,layoutGroups,venueStyle:viewerData?.baseStyle??layout.venueStyle,arena,
+        architectureTemplate:layout.architectureTemplate??viewerData?.architectureTemplate,
+        rendererKey:layout.rendererKey??viewerData?.rendererKey,
+        rendererVersion:layout.rendererVersion??viewerData?.rendererVersion,
+        appearance:layout.appearance??viewerData?.appearance};
 }
 
-// When one unbounded price section spans disconnected stands, zoom and
-// seat preview must stay on the touched stand, not in the space between them.
+// Keep the physical stand for label elevation and seat preview even when a
+// price zone has an explicit polygon. A shared fare still needs local targets.
 function cameraZones(g,standSeats){
-    if(!standSeats.size||!g.seats.length||g.section?.points?.length>=3)return [g];
+    if(!standSeats.size||!g.seats.some(seat=>standSeats.has(seat.seatId)))return [g];
     const zones=new Map();
     if(g.tables.length)zones.set(undefined,{...g,seats:[]});
     for(const seat of g.seats){
@@ -151,14 +156,32 @@ function cameraZones(g,standSeats){
         if(!zones.has(stand))zones.set(stand,{stand,section:g.section,seats:[],tables:[]});
         zones.get(stand).seats.push(seat);
     }
+    if(zones.size>1)for(const zone of zones.values())zone.shared=true;
     return [...zones.values()];
 }
 
 // Build each platform once from the entire physical row, independently of
 // the sales boundaries. Keep ordinary floor chairs, tables and GA in place.
 function splitStands(layoutGroups,stands,standSeats,polygon){
-    const physical=[],byId=new Map();
+    const physical=[],byId=new Map(),zones=new Map();
+    for(const stand of stands){
+        const ids=stand.admissionSectionIds??[];
+        if(!Array.isArray(ids))
+            throw Error('Invalid admission stand membership');
+        for(const id of ids){
+            const key='section:'+id;
+            if(!Number.isSafeInteger(id)||id<=0||ids.indexOf(id)!==ids.lastIndexOf(id))throw Error('Invalid admission section ID');
+            zones.set(key,null);
+        }
+    }
     for(const g of layoutGroups){
+        const key=g.o.source?.clientKey;
+        if(zones.has(key)){
+            if(zones.get(key)||g.chairs.length||g.tables.length||!(g.o.source.points?.length>=3))
+                throw Error('Invalid admission section geometry');
+            zones.set(key,g);
+            continue;
+        }
         const floor=g.chairs.filter(seat=>{
             if(!standSeats.has(seat.seatId))return true;
             byId.set(seat.seatId,{seat,o:g.o});
@@ -168,16 +191,31 @@ function splitStands(layoutGroups,stands,standSeats,polygon){
         else if(floor.length||g.tables.length)physical.push({...g,chairs:floor});
     }
     for(const stand of stands){
-        if(!stand.seatIds.length)continue;
-        if(!(stand.points?.length>=3)||stand.tiering?.mode!=='TIERED')throw Error('Invalid stand geometry');
-        const o=polygon('section',stand.name,stand.points,{standKey:stand.key,source:stand});
+        const empty=!stand.seatIds.length,flat=stand.type==='FLAT';
+        // Older layouts could include an unused link with no footprint or levels.
+        const admission=stand.admissionSectionIds?.map(id=>zones.get('section:'+id));
+        if(admission?.some(g=>!g))throw Error('Missing admission section');
+        if(empty&&!flat&&stand.steps==null&&!admission?.length)continue;
+        if(!(stand.points?.length>=3)||stand.tiering?.mode!==(flat?'FLAT':'TIERED'))throw Error('Invalid stand geometry');
+        const o=polygon('section',stand.name,stand.points,{standKey:stand.key,source:stand,
+            surfaceType:stand.type,surfaceUse:admission?.length?'GENERAL_ADMISSION':empty?'EMPTY':'SEATED'});
         o.loose=stand.seatIds.map(id=>{
             const {o:owner,seat}=byId.get(id);
             return {...seat,x:seat.x+owner.x-o.x,y:seat.y+owner.y-o.y,
                 section:owner.source,color:owner.color};
         });
         const platform=group(o);
-        layoutSeatingTiers(platform,stand.tiering);
+        // Keep the original zone groups for section hit testing and pricing. Only
+        // the shared surface owns geometry, even for a front/back division.
+        if(admission?.length)platform.admissionZones=admission;
+        let tiering=stand.tiering;
+        if((empty||admission?.length)&&!flat){
+            if(!Number.isInteger(stand.steps)||stand.steps<1||stand.steps>30)throw Error('Invalid stand steps');
+            const heights={};
+            for(let i=1;i<=stand.steps;i++)heights[i]=tiering.heights?.[i]??tiering.base+(i-1)*tiering.rise;
+            tiering={...tiering,mode:admission?.length?'TERRACE':tiering.mode,heights};
+        }
+        layoutSeatingTiers(platform,tiering);
         for(const chair of platform.chairs){
             const {seat}=byId.get(chair.seatId);
             seat.elevation=chair.elevation;
@@ -230,4 +268,10 @@ function group(o){
         for(const seat of t.members)chairs.push({...seat,x:t.x+seat.x,y:t.y+seat.y,rowLabel:label});
     }
     return {o,path,points:path.map(p=>rotate(o,p.x,p.y)),chairs,tables};
+}
+
+// Flat surfaces carry table membership, not raised platforms.
+export function usesBallroom(groups){
+    return groups.some(g=>g.tables?.length)&&!groups.some(g=>g.tiers?.length||
+        (g.o.standKey&&g.o.surfaceType!=='FLAT')||g.admissionZones?.length);
 }

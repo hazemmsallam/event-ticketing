@@ -22,10 +22,17 @@ public record SectionResponse(
         List<PointItem> points,
         String color,
         BigDecimal serviceFeePerTicket,
-        @JsonInclude(JsonInclude.Include.NON_NULL) SectionTiering tiering
+        @JsonInclude(JsonInclude.Include.NON_NULL) SectionTiering tiering,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String surfaceKey,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY) List<String> additionalSurfaceKeys
 ) {
+    public SectionResponse(Long id, String name, SectionBookingMode bookingMode, Integer capacity, SectionShape shapeKind, List<PointItem> points, String color, BigDecimal serviceFeePerTicket, SectionTiering tiering, String surfaceKey) {
+        this(id, name, bookingMode, capacity, shapeKind, points, color, serviceFeePerTicket, tiering, surfaceKey, null);
+    }
+
     public static SectionResponse from(Section s) {
         return new SectionResponse(s.getId(), s.getName(), s.getBookingMode(),
-                s.getCapacity(), s.getShapeKind(), s.getPoints(), s.getColor(), s.getServiceFeePerTicket(), s.getTiering());
+                s.getCapacity(), s.getShapeKind(), s.getPoints(), s.getColor(), s.getServiceFeePerTicket(),
+                s.presentationTiering(), s.surfaceKey(), s.additionalSurfaceKeys());
     }
 }

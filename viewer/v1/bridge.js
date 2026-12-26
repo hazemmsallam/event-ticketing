@@ -12,7 +12,24 @@
         port = event.ports[0];
         port.onmessage = ({data}) => {
             try {
-                window.venueView.receive(JSON.parse(data));
+                const message = JSON.parse(data);
+                // The rendering module reads the layout's media once, never on inventory refresh.
+                if (message.type === 'layout') {
+                    const layout = message.layout;
+                    window.venueScreenInline = layout?.supportsInlineScreen === true;
+                    window.venueScreenAutoplay = layout?.screenAutoplay === true || layout?.mutedScreenAutoplay === true;
+                    const media = layout?.layoutObjects?.find(o => o.objectType === 'SEATING_TIERS')?.viewerData;
+                    if (media?.stadiumMedia && media.stands?.length) {
+                        media.stands[0].stadiumMedia = {...media.stadiumMedia, playable: layout.supportsStadiumVideo === true};
+                    }
+                    // A stadium can be general admission alone. The server then sends no stands, so its media
+                    // travel with the first section instead, like the choices of a stadium from the builder.
+                    if (layout?.sections?.length && (media?.stadiumDesign || media?.stadiumMedia && !media.stands?.length)) {
+                        if (media.stadiumDesign) layout.sections[0].stadiumDesign = media.stadiumDesign;
+                        if (media.stadiumMedia) layout.sections[0].stadiumMedia = {...media.stadiumMedia, playable: layout.supportsStadiumVideo === true};
+                    }
+                }
+                window.venueView.receive(message);
             } catch {
                 window.venueSend({type: 'error'});
             }

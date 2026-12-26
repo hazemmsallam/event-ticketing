@@ -1,5 +1,6 @@
 package com.eventticketing.catalog.dto;
 
+import com.eventticketing.catalog.domain.HallType;
 import com.eventticketing.catalog.domain.SeatNumberingScheme;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.validation.constraints.NotBlank;
@@ -16,6 +17,11 @@ public record CreateHallRequest(
         Integer numRows,
         Integer numColumns,
         SeatNumberingScheme numberingScheme,
-        Integer capacity
+        Integer capacity,
+        HallType hallType
 ) {
+    public CreateHallRequest(String name, String address, boolean seated, Integer numRows, Integer numColumns,
+                             SeatNumberingScheme numberingScheme, Integer capacity) {
+        this(name, address, seated, numRows, numColumns, numberingScheme, capacity, null);
+    }
 }

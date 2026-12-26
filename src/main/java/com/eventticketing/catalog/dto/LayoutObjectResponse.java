@@ -1,8 +1,9 @@
 package com.eventticketing.catalog.dto;
 
-import com.eventticketing.catalog.domain.LayoutObject;
+import com.eventticketing.catalog.domain.LayoutElement;
 import com.eventticketing.catalog.domain.LayoutObjectType;
 import com.eventticketing.catalog.domain.TableShape;
+import com.eventticketing.catalog.domain.VenueTable;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
@@ -33,11 +34,16 @@ public record LayoutObjectResponse(
                 layoutDepth, objectHeight, null, null, null, null, null);
     }
 
-    public static LayoutObjectResponse from(LayoutObject o) {
+    public static LayoutObjectResponse from(LayoutElement o) {
+        if (o instanceof VenueTable table) {
+            return new LayoutObjectResponse(table.getId(), table.getObjectType(), table.getShape(), table.getLabel(),
+                    table.getLayoutX(), table.getLayoutY(), table.getLayoutZ(), table.getRotationDegrees(),
+                    table.getLayoutWidth(), table.getLayoutDepth(), table.getObjectHeight(), table.getTableKey(),
+                    table.getSection() == null ? null : table.getSection().getId(), table.getGuestCapacity(),
+                    table.getSellingMode(), table.getTicketMode());
+        }
         return new LayoutObjectResponse(o.getId(), o.getObjectType(), o.getShape(), o.getLabel(),
                 o.getLayoutX(), o.getLayoutY(), o.getLayoutZ(), o.getRotationDegrees(),
-                o.getLayoutWidth(), o.getLayoutDepth(), o.getObjectHeight(), o.getTableKey(),
-                o.getSection() == null ? null : o.getSection().getId(), o.getGuestCapacity(),
-                o.getSellingMode(), o.getTicketMode());
+                o.getLayoutWidth(), o.getLayoutDepth(), o.getObjectHeight());
     }
 }

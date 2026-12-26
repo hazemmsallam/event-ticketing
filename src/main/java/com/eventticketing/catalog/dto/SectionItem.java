@@ -40,8 +40,21 @@ public record SectionItem(
         String clientKey,
         @DecimalMin("0.00") @Digits(integer = 9, fraction = 2) BigDecimal serviceFeePerTicket,
         /** Null preserves an existing seated section's settings. AUTO explicitly clears them. */
-        SectionTiering tiering
+        SectionTiering tiering,
+        /** Null preserves an existing link. An empty string explicitly chooses the canvas floor. */
+        String surfaceKey,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY) List<String> additionalSurfaceKeys
 ) {
+    public SectionItem(Long id, String name, SectionBookingMode bookingMode, Integer capacity, SectionShape shapeKind, List<PointItem> points, ShapeBox shapeBox, String color, String clientKey, BigDecimal serviceFeePerTicket, SectionTiering tiering, String surfaceKey) {
+        this(id, name, bookingMode, capacity, shapeKind, points, shapeBox, color, clientKey, serviceFeePerTicket, tiering, surfaceKey, null);
+    }
+
+    public SectionItem(Long id, String name, SectionBookingMode bookingMode, Integer capacity,
+                       SectionShape shapeKind, List<PointItem> points, ShapeBox shapeBox, String color,
+                       String clientKey, BigDecimal fee, SectionTiering tiering) {
+        this(id, name, bookingMode, capacity, shapeKind, points, shapeBox, color, clientKey, fee, tiering, null);
+    }
+
     public SectionItem(Long id, String name, SectionBookingMode bookingMode, Integer capacity,
                        SectionShape shapeKind, List<PointItem> points, ShapeBox shapeBox, String color,
                        String clientKey, BigDecimal serviceFeePerTicket) {

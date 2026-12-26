@@ -154,9 +154,9 @@ public class ReservationService {
         if (!quantities.isEmpty()) {
             var occupied = resolveActiveSeatStatuses(event.getId(), now).keySet();
             var stocked = stockedSeats(event);
-            var tables = SeatOrder.tables(event.getHall().getLayoutObjects());
+            var tables = SeatOrder.tables(event.getHall().getTables());
             java.util.function.Predicate<Seat> available = s -> selection.plan().individual(s.getId())
-                    && !occupied.contains(s.getId())
+                    && !occupied.contains(s.getId()) && !event.getBlockedSeatIds().contains(s.getId())
                     && (!event.isExternalSeatTickets() || stocked.contains(s.getId()));
             var layoutSeats = seatRepository.findByHallIdOrderByRowIndexAscSeatNumberAsc(event.getHall().getId());
             var candidates = layoutSeats.stream().filter(s -> s.getSection() != null
@@ -307,6 +307,8 @@ public class ReservationService {
                     .map(TableOffer::tableId).collect(Collectors.toSet()));
         }
         if (seatIds.isEmpty()) return;
+        if (!java.util.Collections.disjoint(event.getBlockedSeatIds(), seatIds))
+            throw new ConflictException("Selected seats are unavailable for this event.");
         requireStock(event, seatIds.stream().filter(id -> {
             TableOffer owner = selection.plan().owner(id);
             return owner == null || !owner.singlePass();
@@ -1145,7 +1147,7 @@ public class ReservationService {
                     statusBySeat.getOrDefault(seat.getId(), SeatAvailabilityStatus.AVAILABLE);
             Long sectionId = seat.getSection() != null ? seat.getSection().getId() : null;
             long[] tally = sectionId == null ? null
-                    : seatedTally.computeIfAbsent(sectionId, k -> new long[4]);
+                    : seatedTally.computeIfAbsent(sectionId, k -> new long[5]);
             var owner = plan.owner(seat.getId());
             boolean ticketMissing = owner == null ? event.isExternalSeatTickets() && !stocked.contains(seat.getId())
                     : byTable.get(owner.tableId()).ticketMissing();
@@ -1161,6 +1163,10 @@ public class ReservationService {
                         status = SeatAvailabilityStatus.RESERVED;
                     }
                 }
+            } else if (event.getBlockedSeatIds().contains(seat.getId()) && status == SeatAvailabilityStatus.AVAILABLE) {
+                // Compatibility: deployed clients only disable RESERVED and BOOKED.
+                status = SeatAvailabilityStatus.RESERVED;
+                if (tally != null) tally[4]++;
             } else if (ticketMissing) {
                 // Older clients treat unknown statuses as AVAILABLE. Keep these seats disabled
                 // without inflating the counts of actual holds or sales.
@@ -1180,12 +1186,12 @@ public class ReservationService {
                     seat.getSeatNumber(), seat.getLayoutX(), seat.getLayoutY(),
                     seat.getRotationDegrees(), seat.getLayoutWidth(), seat.getLayoutHeight(),
                     seat.getSection() == null ? null : seat.getSection().getName(), sectionId,
-                    owner == null ? seatPriceOrNull(event, seat) : null, status, ticketMissing));
+                    owner == null ? seatPriceOrNull(event, seat) : null, status, ticketMissing, event.getBlockedSeatIds().contains(seat.getId())));
         }
 
         List<SeatMapObject> layoutObjects = SeatMapObject.forHall(hall, event.isSeatMap3d(), event.effectiveAppearance());
 
-        List<SectionAvailabilityResponse> sections = hall.getSections().stream()
+        List<SectionAvailabilityResponse> sections = hall.getSections().stream().filter(Section::sellable)
                 .map(section -> sectionAvailability(event, section, seatedTally, now, closed))
                 .toList();
 
@@ -1199,7 +1205,9 @@ public class ReservationService {
         return new EventSeatMapResponse(eventId, hall.venue().getId(), hall.venue().getName(), hall.isSeated(),
                 hall.getLayoutWidth(), hall.getLayoutHeight(), seats.size(), available, reserved, booked,
                 items, layoutObjects, sections, hall.getStagePoints(), properties.limitFor(event),
-                event.isSeatMap3d(), hall.getVenueStyle(), missing, tables);
+                event.isSeatMap3d(), hall.legacyVenueStyle(), missing, tables,
+                hall.getHallType(), hall.getArchitectureTemplate(), event.effectiveAppearance(),
+                hall.rendererKey(), hall.rendererVersion());
     }
 
     private List<TableAvailability> tableAvailability(Event event, TablePlan plan, Instant now,
@@ -1215,7 +1223,7 @@ public class ReservationService {
                     ? !passes.contains(offer.tableId()) : !stocked.containsAll(offer.seatIds()));
             var active = taken.get(offer.tableId());
             boolean closed = !physicalOnly && offer.price() == null;
-            boolean takenOrBlocked = active != null || missing || closed
+            boolean takenOrBlocked = active != null || missing || closed || !java.util.Collections.disjoint(offer.seatIds(), event.getBlockedSeatIds())
                     || offer.seatIds().stream().anyMatch(seats::containsKey);
             var status = active == BookingSeatStatus.BOOKED ? SeatAvailabilityStatus.BOOKED
                     : takenOrBlocked ? SeatAvailabilityStatus.RESERVED : SeatAvailabilityStatus.AVAILABLE;
@@ -1234,13 +1242,13 @@ public class ReservationService {
             long free = closed ? 0 : Math.max(0, capacity - (confirmed + held));
             return new SectionAvailabilityResponse(section.getId(), section.getName(),
                     section.getBookingMode(), price, serviceFee(section), capacity, free, held,
-                    confirmed, section.getShapeKind(), points, section.getColor(), 0);
+                    confirmed, section.getShapeKind(), points, section.getColor(), 0, 0);
         }
-        long[] tally = seatedTally.getOrDefault(section.getId(), new long[4]);
-        int capacity = (int) (tally[0] + tally[1] + tally[2] + tally[3]);
+        long[] tally = seatedTally.getOrDefault(section.getId(), new long[5]);
+        int capacity = (int) (tally[0] + tally[1] + tally[2] + tally[3] + tally[4]);
         return new SectionAvailabilityResponse(section.getId(), section.getName(),
                 section.getBookingMode(), price, serviceFee(section), capacity, closed ? 0 : tally[0], tally[1],
-                tally[2], section.getShapeKind(), points, section.getColor(), tally[3]);
+                tally[2], section.getShapeKind(), points, section.getColor(), tally[3], tally[4]);
     }
 
     private Map<Long, SeatAvailabilityStatus> resolveActiveSeatStatuses(Long eventId, Instant now) {

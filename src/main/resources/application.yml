@@ -48,8 +48,6 @@ app:
   viewer:
     # Private source directory, outside the web root. Contains v1/index.html and its assets.
     directory: ${VIEWER_DIR:./viewer}
-  # Set to true to load a small predefined catalog on startup (see DemoDataSeeder).
-  seed-demo-data: ${SEED_DEMO_DATA:true}
   uploads:
     # Where UploadController writes event posters and UploadWebMvcConfig serves them from
     # at /uploads/**. Default is a sibling of the working directory for local testing;
@@ -72,6 +70,9 @@ app:
 
 server:
   port: ${SERVER_PORT:8082}
+  # A stadium's seat map is over 4 MB of repeating JSON and shrinks to a tenth of that.
+  compression:
+    enabled: true
 
 logging:
   level:

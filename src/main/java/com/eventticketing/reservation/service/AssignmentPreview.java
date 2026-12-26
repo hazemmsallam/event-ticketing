@@ -1,6 +1,6 @@
 package com.eventticketing.reservation.service;
 
-import com.eventticketing.catalog.domain.LayoutObject;
+import com.eventticketing.catalog.domain.LayoutObjectType;
 import com.eventticketing.catalog.domain.Seat;
 import com.eventticketing.catalog.dto.LayoutObjectItem;
 import com.eventticketing.catalog.dto.SeatEditItem;
@@ -24,6 +24,8 @@ public final class AssignmentPreview {
     public static Result preview(Request request) {
         var labels = new HashSet<String>();
         var seats = new ArrayList<Seat>();
+        var draftSurfaces = new HashMap<Seat, String>();
+        var draftTables = new HashMap<Seat, String>();
         String key = request.seats().getFirst().sectionKey();
         for (var item : request.seats()) {
             if (!Objects.equals(key,item.sectionKey()) || !labels.add(item.label()))
@@ -35,8 +37,8 @@ public final class AssignmentPreview {
             seat.setRowLabel(item.rowLabel());
             seat.setRowIndex(item.rowIndex());
             seat.setSeatNumber(item.seatNumber());
-            if (item.standKey() != null && !item.standKey().isEmpty()) seat.setStandKey(item.standKey());
-            if (item.tableKey() != null && !item.tableKey().isEmpty()) seat.setTableKey(item.tableKey());
+            if (item.standKey() != null && !item.standKey().isEmpty()) draftSurfaces.put(seat, item.standKey());
+            if (item.tableKey() != null && !item.tableKey().isEmpty()) draftTables.put(seat, item.tableKey());
             seat.setLayoutX(item.layoutX());
             seat.setLayoutY(item.layoutY());
             seat.setLayoutWidth(item.layoutWidth());
@@ -50,25 +52,20 @@ public final class AssignmentPreview {
         var unavailable = new HashSet<>(request.unavailableLabels());
         // The hall editor previews its own defaults. An event can override them later.
         Set<String> bundled = new HashSet<>();
+        var tables = new ArrayList<SeatOrder.Table>();
         for (var table : request.layoutObjects()) {
+            if (table.objectType() != null && table.objectType() != LayoutObjectType.TABLE) continue;
             if (table.tableKey() != null && "WHOLE_TABLE".equals(table.sellingMode())) bundled.add(table.tableKey());
+            if (table.label() != null) {
+                tables.add(SeatOrder.Table.fromFootprint(table.label(), table.tableKey(), table.layoutX(),
+                        table.layoutY(), table.layoutWidth(), table.layoutDepth()));
+            }
         }
-        for (var seat : seats) if (bundled.contains(seat.getTableKey())) unavailable.add(seat.getLabel());
+        for (var seat : seats) if (bundled.contains(draftTables.get(seat))) unavailable.add(seat.getLabel());
         if (!labels.containsAll(unavailable) || request.quantity()>labels.size()-unavailable.size())
             throw new BusinessRuleException("Choose a quantity within the simulated available seats.");
 
-        var objects = request.layoutObjects().stream().map(item -> {
-            var obj = new LayoutObject();
-            obj.setObjectType(item.objectType());
-            obj.setLabel(item.label());
-            obj.setTableKey(item.tableKey());
-            obj.setLayoutX(item.layoutX());
-            obj.setLayoutY(item.layoutY());
-            obj.setLayoutWidth(item.layoutWidth());
-            obj.setLayoutDepth(item.layoutDepth());
-            return obj;
-        }).toList();
-        var blocks = SeatOrder.blocks(seats,SeatOrder.tables(objects));
+        var blocks = SeatOrder.blocks(seats, tables, draftSurfaces::get, draftTables::get);
         var pick = SeatAllocator.choose(blocks,s -> !unavailable.contains(s.getLabel()),request.quantity());
         var places = new ArrayList<Place>();
         for (var block : blocks) {

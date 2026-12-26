@@ -45,10 +45,12 @@ public record SeatResponse(
     }
 
     public static SeatResponse from(Seat s) {
+        var section = s.getSection();
         return new SeatResponse(s.getId(), s.getLabel(), s.getRowLabel(), s.getRowIndex(),
                 s.getSeatNumber(), s.getLayoutX(), s.getLayoutY(),
-                s.getRotationDegrees(), s.getLayoutWidth(), s.getLayoutHeight(), s.getSectionName(),
-                s.getSection() != null ? s.getSection().getId() : null,
+                s.getRotationDegrees(), s.getLayoutWidth(), s.getLayoutHeight(),
+                section != null ? section.getName() : s.getDraftSectionName(),
+                section != null ? section.getId() : null,
                 s.getAssignmentBlock(), s.getAssignmentPosition(), s.getTableKey(), s.getStandKey());
     }
 }

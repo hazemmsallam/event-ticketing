@@ -4,6 +4,7 @@ import com.eventticketing.catalog.dto.CreateHallRequest;
 import com.eventticketing.catalog.dto.CreateHallLayoutRequest;
 import com.eventticketing.catalog.dto.HallLayoutResponse;
 import com.eventticketing.catalog.dto.HallResponse;
+import com.eventticketing.catalog.dto.SurfaceResponse;
 import com.eventticketing.catalog.dto.HallSummaryResponse;
 import com.eventticketing.catalog.dto.UpdateHallImagesRequest;
 import com.eventticketing.catalog.dto.UpdateHallRequest;
@@ -11,6 +12,8 @@ import com.eventticketing.catalog.dto.UpdateHallSeatsRequest;
 import com.eventticketing.catalog.dto.UpdateSeatLayoutRequest;
 import com.eventticketing.catalog.service.HallImageService;
 import com.eventticketing.catalog.service.HallService;
+import com.eventticketing.catalog.domain.LayoutObjectType;
+import com.eventticketing.common.exception.BusinessRuleException;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -53,6 +56,11 @@ public class HallController {
         return hallService.get(id);
     }
 
+    @GetMapping("/{id}/surfaces")
+    public List<SurfaceResponse> surfaces(@PathVariable Long id) {
+        return hallService.surfaces(id);
+    }
+
     @GetMapping("/{id}/layouts")
     public List<HallLayoutResponse> layouts(@PathVariable Long id) {
         return hallService.layouts(id);
@@ -92,7 +100,22 @@ public class HallController {
 
     @PutMapping("/{id}/seats")
     public HallResponse updateSeats(@PathVariable Long id, @Valid @RequestBody UpdateHallSeatsRequest request) {
+        if (request.sections() != null && request.sections().stream()
+                .anyMatch(section -> section.id() == null && section.surfaceKey() == null)) {
+            throw new BusinessRuleException("Choose a surface or draw one before adding a section.");
+        }
+        if (request.layoutObjects() != null && request.layoutObjects().stream()
+                .anyMatch(item -> item.id() == null && (item.objectType() == null || item.objectType() == LayoutObjectType.TABLE)
+                        && (item.sectionKey() == null || item.sectionKey().isBlank()))) {
+            throw new BusinessRuleException("Place the table in a section on a flat surface first.");
+        }
         return hallService.updateSeats(id, request);
+    }
+
+    @DeleteMapping("/{id}/with-layouts")
+    public ResponseEntity<Void> deleteVenue(@PathVariable Long id) {
+        hallService.deleteVenue(id);
+        return ResponseEntity.noContent().build();
     }
 
     @DeleteMapping("/{id}")

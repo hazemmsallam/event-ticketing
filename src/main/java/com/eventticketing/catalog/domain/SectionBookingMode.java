@@ -11,6 +11,8 @@ package com.eventticketing.catalog.domain;
  * </ul>
  */
 public enum SectionBookingMode {
+    /** Drawn area without inventory. Excluded from event prices and public maps. */
+    EMPTY,
     SEATED,
     GENERAL_ADMISSION
 }

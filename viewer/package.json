@@ -1,0 +1,7 @@
+{
+  "name": "ticketing-venue-viewer",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build-mobile.cjs" },
+  "devDependencies": { "esbuild": "0.28.1" }
+}

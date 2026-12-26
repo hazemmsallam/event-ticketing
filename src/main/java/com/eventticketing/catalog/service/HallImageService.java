@@ -46,7 +46,7 @@ public class HallImageService {
             }
         }
         var hall = halls.findByIdForUpdate(id).orElseThrow(() -> ResourceNotFoundException.of("Hall", id));
-        if (hall.getLayoutParent() != null) {
+        if (!hall.isOriginalLayout()) {
             throw new BusinessRuleException("Edit photos on the main hall. All layouts share its gallery.");
         }
         hall.setImageUrls(new ArrayList<>(ordered));

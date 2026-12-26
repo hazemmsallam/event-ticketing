@@ -2,6 +2,7 @@ package com.eventticketing.catalog.dto;
 
 import com.eventticketing.catalog.domain.Hall;
 import com.eventticketing.catalog.domain.SectionBookingMode;
+import com.eventticketing.catalog.domain.SurfaceType;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -18,11 +19,11 @@ public sealed interface SeatMapObject permits LayoutObjectResponse, SeatMapObjec
 
     static List<SeatMapObject> forHall(Hall hall, boolean threeDimensional, VenueAppearance appearance) {
         List<SeatMapObject> objects = new ArrayList<>();
-        hall.getLayoutObjects().forEach(item -> objects.add(LayoutObjectResponse.from(item)));
+        hall.getLayoutElements().forEach(item -> objects.add(LayoutObjectResponse.from(item)));
         if (threeDimensional) {
             Map<String, SectionTiering> settings = new LinkedHashMap<>();
             for (var section : hall.getSections()) {
-                var tiering = section.getTiering();
+                var tiering = section.presentationTiering();
                 if (tiering == null || "AUTO".equals(tiering.mode())) continue;
                 if (section.getBookingMode() == SectionBookingMode.SEATED
                         || "TERRACE".equals(tiering.mode())) {
@@ -33,28 +34,50 @@ public sealed interface SeatMapObject permits LayoutObjectResponse, SeatMapObjec
             if (!hall.getStands().isEmpty()) {
                 Map<String, List<Long>> members = new LinkedHashMap<>();
                 for (var seat : hall.getSeats()) {
-                    if (seat.getStandKey() != null) {
+                    if (seat.getStandKey() != null && seat.getSurface().getType() != SurfaceType.FLAT) {
                         members.computeIfAbsent(seat.getStandKey(), key -> new ArrayList<>()).add(seat.getId());
                     }
                 }
                 members.values().forEach(ids -> ids.sort(Long::compareTo));
-                stands = hall.getStands().stream().map(s -> new StandView(s.key(), s.name(), s.points(),
-                        s.tiering(), members.getOrDefault(s.key(), List.of()))).toList();
+                Map<String, List<Long>> admission = new LinkedHashMap<>();
+                for (var section : hall.getSections()) {
+                    if (section.getBookingMode() == SectionBookingMode.GENERAL_ADMISSION && section.surfaceKey() != null) {
+                        admission.computeIfAbsent(section.surfaceKey(), key -> new ArrayList<>()).add(section.getId());
+                        for (String block : section.additionalSurfaceKeys())
+                            admission.computeIfAbsent(block, key -> new ArrayList<>()).add(section.getId());
+                    }
+                }
+                admission.values().forEach(ids -> ids.sort(Long::compareTo));
+                // A single GA section already carries the complete outline. Split sections
+                // need the shared parent to keep the steps continuous across price zones.
+                stands = hall.getStands().stream().filter(s -> admission.getOrDefault(s.key(), List.of()).size() != 1
+                        || hall.getSections().stream().anyMatch(zone -> zone.additionalSurfaceKeys().contains(s.key()) || s.key().equals(zone.surfaceKey())
+                                && !s.points().equals(zone.getPoints())))
+                        .map(s -> new StandView(s.key(), s.name(), s.points(), s.tiering(),
+                                members.getOrDefault(s.key(), List.of()), s.type(), s.steps(),
+                                admission.getOrDefault(s.key(), List.of()))).toList();
             }
-            if (!settings.isEmpty() || appearance != null || !stands.isEmpty()) {
-                objects.add(new SeatingTiers(new TierData(settings, appearance, stands)));
+            if (!"STANDARD".equals(hall.getArchitectureTemplate()) || !hall.getTables().isEmpty()
+                    || !settings.isEmpty() || appearance != null || !stands.isEmpty()) {
+                objects.add(new SeatingTiers(new TierData(settings, appearance, stands, hall.getArchitectureTemplate(), hall.getVenueStyle(),
+                        hall.rendererKey(), hall.rendererVersion(), hall.getStadiumMedia(), hall.getStadiumDesign())));
             }
         }
         return objects;
     }
 
-    record StandView(String key, String name, List<PointItem> points, SectionTiering tiering, List<Long> seatIds) {}
+    record StandView(String key, String name, List<PointItem> points, SectionTiering tiering, List<Long> seatIds,
+                     SurfaceType type, Integer steps,
+                     @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Long> admissionSectionIds) {}
 
     record TierData(Map<String, SectionTiering> sections,
                     @JsonInclude(JsonInclude.Include.NON_NULL) VenueAppearance appearance,
-                    @JsonInclude(JsonInclude.Include.NON_EMPTY) List<StandView> stands) {
+                    @JsonInclude(JsonInclude.Include.NON_EMPTY) List<StandView> stands,
+                    String architectureTemplate, String baseStyle, String rendererKey, Integer rendererVersion,
+                    @JsonInclude(JsonInclude.Include.NON_NULL) StadiumMedia stadiumMedia,
+                    @JsonInclude(JsonInclude.Include.NON_NULL) StadiumDesign stadiumDesign) {
         public TierData(Map<String, SectionTiering> sections, VenueAppearance appearance) {
-            this(sections, appearance, List.of());
+            this(sections, appearance, List.of(), "STANDARD", null, null, null, null, null);
         }
 
         public TierData(Map<String, SectionTiering> sections) {

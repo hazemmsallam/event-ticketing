@@ -9,6 +9,7 @@ import com.eventticketing.reservation.service.ReservationService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -40,10 +41,14 @@ public class EventBrowseController {
         return eventService.get(id);
     }
 
-    /** Live seat map for a seated event (poll this). */
+    /**
+     * Live seat map for a seated event (poll this). With {@code seats=false} it carries prices and
+     * availability only, for screens that do not draw the hall.
+     */
     @GetMapping("/{id}/seats")
-    public EventSeatMapResponse seatMap(@PathVariable Long id) {
-        return reservationService.getSeatMap(id);
+    public EventSeatMapResponse seatMap(@PathVariable Long id, @RequestParam(defaultValue = "true") boolean seats) {
+        EventSeatMapResponse map = reservationService.getSeatMap(id);
+        return seats ? map : map.withoutSeats();
     }
 
     /** Live availability for a non-seated event (poll this). */

@@ -1,6 +1,7 @@
 package com.eventticketing.catalog.dto;
 
 import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallType;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -14,12 +15,14 @@ public record HallSummaryResponse(
         boolean seated,
         List<String> imageUrls,
         HallVideo video,
-        Long defaultLayoutId
+        Long defaultLayoutId,
+        HallType hallType
 ) {
     public static HallSummaryResponse from(Hall h) {
-        Hall venue = h.venue();
+        var venue = h.venue();
         return new HallSummaryResponse(venue.getId(), venue.getName(), venue.getAddress(), h.getCapacity(),
-                h.isSeated(), venue.getImageUrls(), HallVideo.from(venue.getVideoRef()), venue.preferredLayout().getId());
+                h.isSeated(), venue.getImageUrls(), HallVideo.from(venue.getVideoRef()), venue.preferredLayoutId(),
+                venue.getHallType());
     }
 
     /** Older clients accept only a direct MP4 upload path. */

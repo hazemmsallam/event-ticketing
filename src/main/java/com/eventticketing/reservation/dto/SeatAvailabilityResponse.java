@@ -22,6 +22,6 @@ public record SeatAvailabilityResponse(
         Long sectionId,
         BigDecimal price,
         SeatAvailabilityStatus status,
-        boolean ticketMissing
+        boolean ticketMissing, boolean blocked
 ) {
 }

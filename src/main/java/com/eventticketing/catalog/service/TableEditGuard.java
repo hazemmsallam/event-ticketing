@@ -20,7 +20,7 @@ final class TableEditGuard {
     private final Set<Long> importedTables = new HashSet<>();
     private final Set<Long> overridden = new HashSet<>();
     private final ReservationProperties policy;
-    private final Map<LayoutObject, Drawing> drawings;
+    private final Map<VenueTable, Drawing> drawings;
 
     TableEditGuard(Hall hall, List<Event> events, BookingRepository bookings, BookingSeatRepository seats,
                    SeatTicketStockRepository stock, Set<Long> importedSeats, ReservationProperties policy, Instant now) {
@@ -39,7 +39,7 @@ final class TableEditGuard {
 
     void check(Hall hall, Map<String, HallTables.Table> before, boolean confirmed) {
         var after = HallTables.snapshot(hall);
-        var changed = new LinkedHashSet<LayoutObject>();
+        var changed = new LinkedHashSet<VenueTable>();
         var keys = new TreeSet<>(before.keySet());
         keys.addAll(after.keySet());
         for (String key : keys) {
@@ -125,13 +125,11 @@ final class TableEditGuard {
     private record Drawing(String label, TableShape shape, Integer x, Integer y, Integer z,
                            Integer rotation, Integer width, Integer depth, Integer height) {}
 
-    private static Map<LayoutObject, Drawing> drawingsOf(Hall hall) {
-        var result = new LinkedHashMap<LayoutObject, Drawing>();
-        for (var o : hall.getLayoutObjects()) {
-            if (o.getObjectType() == LayoutObjectType.TABLE) {
-                result.put(o, new Drawing(o.getLabel(), o.getShape(), o.getLayoutX(), o.getLayoutY(), o.getLayoutZ(),
-                        o.getRotationDegrees(), o.getLayoutWidth(), o.getLayoutDepth(), o.getObjectHeight()));
-            }
+    private static Map<VenueTable, Drawing> drawingsOf(Hall hall) {
+        var result = new LinkedHashMap<VenueTable, Drawing>();
+        for (var o : hall.getTables()) {
+            result.put(o, new Drawing(o.getLabel(), o.getShape(), o.getLayoutX(), o.getLayoutY(), o.getLayoutZ(),
+                    o.getRotationDegrees(), o.getLayoutWidth(), o.getLayoutDepth(), o.getObjectHeight()));
         }
         return result;
     }

@@ -14,7 +14,7 @@ import lombok.Setter;
 
 @Entity
 @Table(name = "seat", uniqueConstraints = {
-        @UniqueConstraint(name = "uq_seat_hall_label", columnNames = {"hall_id", "label"})
+        @UniqueConstraint(name = "uq_seat_layout_label", columnNames = {"layout_id", "label"})
 })
 @Getter
 @Setter
@@ -22,7 +22,7 @@ import lombok.Setter;
 public class Seat extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "hall_id", nullable = false)
+    @JoinColumn(name = "layout_id", nullable = false)
     private Hall hall;
 
     /** Alphabetical row prefix, e.g. "A", "B", ... "AA". */
@@ -53,16 +53,25 @@ public class Seat extends BaseEntity {
      * seated event cannot be published until every seat belongs to a seated section.
      */
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "section_id")
+    @JoinColumn(name = "section_id", nullable = false)
     private Section section;
 
-    /** Optional explicit membership in a table in this hall and section. */
-    @Column(name = "table_key", length = 64)
-    private String tableKey;
+    /** Optional explicit membership in a table in this layout and section. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "table_id")
+    private VenueTable table;
 
-    /** Physical stand in this layout, independent of the sales section. */
-    @Column(name = "stand_key", length = 64)
-    private String standKey;
+    public String getTableKey() {
+        return table == null ? null : table.getTableKey();
+    }
+
+    public LayoutSurface getSurface() {
+        return section == null ? null : section.getSurface();
+    }
+
+    public String getStandKey() {
+        return section == null ? null : section.surfaceKey();
+    }
 
     @Column(name = "layout_x")
     private Integer layoutX;
@@ -79,6 +88,12 @@ public class Seat extends BaseEntity {
     @Column(name = "layout_height")
     private Integer layoutHeight;
 
-    @Column(name = "section_name", length = 80)
-    private String sectionName;
+    /** Unassigned seats in a draft may have a free-text label before a section exists. */
+    @Column(name = "draft_section_name", length = 80)
+    private String draftSectionName;
+
+    public void setSection(Section section) {
+        this.section = section;
+        if (section != null) draftSectionName = null;
+    }
 }

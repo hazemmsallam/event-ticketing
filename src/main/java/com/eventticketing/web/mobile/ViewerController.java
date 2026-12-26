@@ -26,17 +26,41 @@ public class ViewerController {
             entry("/v1/viewer.css", MediaType.parseMediaType("text/css")),
             entry("/v1/bridge.js", JS),
             entry("/v1/viewer.js", JS),
+            entry("/v1/mobile-core.js", JS),
+            entry("/v1/mobile-roman.js", JS),
+            entry("/v1/mobile-ballroom.js", JS),
+            entry("/v1/mobile-auditorium.js", JS),
+            entry("/v1/venue-core.js", JS),
+            entry("/v1/auditorium.js", JS),
             entry("/v1/studio-camera.js", JS),
             entry("/v1/studio-link.js", JS),
             entry("/v1/seat-input.js", JS),
             entry("/v1/seating-tiers.js", JS),
             entry("/v1/stage-guide.js", JS),
             entry("/v1/amman-theatre.js", JS),
+            entry("/v1/theatre-scene.js", JS),
+            entry("/v1/theatre-kit.js", JS),
+            entry("/v1/venue/stone.webp", MediaType.parseMediaType("image/webp")),
+            entry("/v1/venue/stone-n.webp", MediaType.parseMediaType("image/webp")),
+            entry("/v1/venue/leaves.webp", MediaType.parseMediaType("image/webp")),
+            entry("/v1/venue/homes.webp", MediaType.parseMediaType("image/webp")),
+            entry("/v1/venue/homes-light.webp", MediaType.parseMediaType("image/webp")),
+            entry("/v1/venue/deck.webp", MediaType.parseMediaType("image/webp")),
+            entry("/v1/venue/rubble.webp", MediaType.parseMediaType("image/webp")),
             entry("/v1/vendor/three/OrbitControls.js", JS),
             entry("/v1/vendor/three/RoundedBoxGeometry.js", JS),
             entry("/v1/vendor/three/three.core.min.js", JS),
             entry("/v1/vendor/three/three.module.min.js", JS),
             entry("/v1/vendor/three/LICENSE", MediaType.TEXT_PLAIN),
+            entry("/v1/ballroom.js", JS), entry("/v1/kit.js", JS),
+            entry("/v1/venue/carpet.webp", MediaType.parseMediaType("image/webp")),
+            entry("/v1/venue/ceiling.webp", MediaType.parseMediaType("image/webp")),
+            entry("/v1/venue/facade.webp", MediaType.parseMediaType("image/webp")),
+            entry("/v1/venue/flowers.webp", MediaType.parseMediaType("image/webp")),
+            entry("/v1/venue/setting.webp", MediaType.parseMediaType("image/webp")),
+            entry("/v1/venue/stage.webp", MediaType.parseMediaType("image/webp")),
+            entry("/v1/venue/walls.webp", MediaType.parseMediaType("image/webp")),
+            entry("/v1/venue/linen.webp", MediaType.parseMediaType("image/webp")),
             entry("/v1/venue/linen.png", MediaType.IMAGE_PNG)
     );
 
@@ -50,6 +74,8 @@ public class ViewerController {
     @GetMapping("/viewer/{*path}")
     public ResponseEntity<byte[]> asset(@PathVariable String path) {
         MediaType type = ASSETS.get(path);
+        // Only deployment-owned modules in the dedicated v1 plugin directory.
+        if (type == null && path.matches("/v1/plugins/[a-z][a-z0-9-]{0,47}-v1[.]js")) type = JS;
         if (type == null) {
             return ResponseEntity.notFound().build();
         }
@@ -73,7 +99,7 @@ public class ViewerController {
                         .contentType(type)
                         .cacheControl(CacheControl.noStore())
                         .header("X-Content-Type-Options", "nosniff")
-                        .header("Content-Security-Policy", "default-src 'none'; script-src 'self'; "
+                        .header("Content-Security-Policy", "default-src 'none'; media-src 'self'; script-src 'self'; "
                                 + "style-src 'self'; img-src 'self' data: blob:; base-uri 'none'; "
                                 + "form-action 'none'; frame-ancestors 'none'")
                         .body(bytes);

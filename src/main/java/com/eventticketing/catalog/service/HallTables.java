@@ -1,12 +1,12 @@
 package com.eventticketing.catalog.service;
 
 import com.eventticketing.catalog.domain.Hall;
-import com.eventticketing.catalog.domain.LayoutObject;
-import com.eventticketing.catalog.domain.LayoutObjectType;
+import com.eventticketing.catalog.domain.VenueTable;
 import com.eventticketing.catalog.domain.Seat;
 import com.eventticketing.catalog.domain.Section;
 import com.eventticketing.catalog.domain.SectionBookingMode;
 import com.eventticketing.catalog.dto.LayoutObjectItem;
+import com.eventticketing.catalog.dto.SeatEditItem;
 import com.eventticketing.common.exception.BusinessRuleException;
 
 import java.util.HashMap;
@@ -22,34 +22,58 @@ final class HallTables {
 
     // Compare managed instances, so recreating a chair or table under the same label still counts
     // as a structural change. Moving or rotating an existing object doesn't change its identity.
-    record Table(LayoutObject object, Section section, String label, String sellingMode, String ticketMode,
+    record Table(VenueTable object, Section section, String label, String sellingMode, String ticketMode,
                  Integer capacity, Set<Seat> chairs) {}
 
-    static Map<String, Table> snapshot(Hall hall) {
-        Map<String, Set<Seat>> chairs = new HashMap<>();
-        for (Seat seat : hall.getSeats()) {
-            if (seat.getTableKey() != null) {
-                chairs.computeIfAbsent(seat.getTableKey(), k -> new HashSet<>()).add(seat);
+    /** Resolve editor keys only after all tables, including new ones, have been reconciled. */
+    static void assignChairs(Hall hall, Map<Seat, SeatEditItem> items) {
+        Map<String, VenueTable> tables = new HashMap<>();
+        for (VenueTable table : hall.getTables()) {
+            if (table.getTableKey() != null && tables.putIfAbsent(table.getTableKey(), table) != null) {
+                throw new BusinessRuleException("Two tables cannot share the same key.");
             }
         }
+        items.forEach((seat, item) -> {
+            String key = item.tableKey();
+            if (key == null) return; // Keep the existing membership on a geometry-only edit.
+            if (key.isEmpty()) {
+                seat.setTable(null);
+                return;
+            }
+            VenueTable table = tables.get(key);
+            if (table == null) {
+                throw new BusinessRuleException("Every chair with a table key must reference a table in this hall.");
+            }
+            seat.setTable(table);
+        });
+    }
+
+    static Map<String, Table> snapshot(Hall hall) {
         Map<String, Table> result = new HashMap<>();
-        for (LayoutObject obj : hall.getLayoutObjects()) {
+        for (VenueTable obj : hall.getTables()) {
             String key = obj.getTableKey();
             if (key == null) continue;
             Table table = new Table(obj, obj.getSection(), obj.getLabel(), obj.getSellingMode(),
-                    obj.getTicketMode(), obj.getGuestCapacity(), chairs.getOrDefault(key, Set.of()));
+                    obj.getTicketMode(), obj.getGuestCapacity(), new HashSet<>());
             if (result.putIfAbsent(key, table) != null) {
                 throw new BusinessRuleException("Two tables cannot share the same key.");
             }
         }
-        if (!result.keySet().containsAll(chairs.keySet())) {
-            throw new BusinessRuleException("Every chair with a table key must reference a table in this hall.");
+        for (Seat seat : hall.getSeats()) {
+            VenueTable linked = seat.getTable();
+            if (linked == null) continue;
+            Table table = result.get(linked.getTableKey());
+            if (table == null || (linked != table.object() && (linked.getId() == null
+                    || !linked.getId().equals(table.object().getId())))) {
+                throw new BusinessRuleException("Detach the chairs before removing their table.");
+            }
+            table.chairs().add(seat);
         }
         return result;
     }
 
     /** Null metadata on a legacy edit preserves an existing table's configuration. */
-    static void configure(LayoutObject obj, LayoutObjectItem item, Map<String, Section> sections) {
+    static void configure(VenueTable obj, LayoutObjectItem item, Map<String, Section> sections) {
         if (item.tableKey() == null) {
             if (item.sellingMode() != null || item.ticketMode() != null
                     || item.sectionKey() != null || item.guestCapacity() != null) {
@@ -94,12 +118,12 @@ final class HallTables {
         long extra = 0;
         for (var entry : tables.entrySet()) {
             Table table = entry.getValue();
-            LayoutObject obj = table.object();
+            VenueTable obj = table.object();
             Table old = before.get(entry.getKey());
             if (old != null && obj != old.object()) {
                 throw new BusinessRuleException("Save the existing table ID when keeping a table key.");
             }
-            if (obj.getObjectType() != LayoutObjectType.TABLE || !hall.getSections().contains(table.section())
+            if (table.section() == null || !hall.getSections().contains(table.section())
                     || table.section().getBookingMode() != SectionBookingMode.SEATED) {
                 throw new BusinessRuleException("A configured table requires a seated section in this hall.");
             }

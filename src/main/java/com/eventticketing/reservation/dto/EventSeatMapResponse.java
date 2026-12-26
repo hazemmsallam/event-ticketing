@@ -37,7 +37,11 @@ public record EventSeatMapResponse(
         String venueStyle,
         long missingTicketCount,
         /** Complete table offers. Section counts exclude their chairs, totalSeats counts physical chairs. */
-        List<TableAvailability> tables
+        List<TableAvailability> tables,
+        com.eventticketing.catalog.domain.HallType hallType,
+        String architectureTemplate,
+        com.eventticketing.catalog.dto.VenueAppearance appearance,
+        String rendererKey, Integer rendererVersion
 ) implements VenuePresentation {
     public EventSeatMapResponse(Long eventId, Long hallId, String hallName, boolean seated,
                                 Integer layoutWidth, Integer layoutHeight, int totalSeats, long availableCount,
@@ -47,6 +51,17 @@ public record EventSeatMapResponse(
                                 String venueStyle, long missingTicketCount) {
         this(eventId, hallId, hallName, seated, layoutWidth, layoutHeight, totalSeats, availableCount, reservedCount,
                 bookedCount, seats, layoutObjects, sections, stagePoints, maxTicketsPerBooking, seatMap3d,
-                venueStyle, missingTicketCount, List.of());
+                venueStyle, missingTicketCount, List.of(), null, null, null, null, null);
+    }
+
+    /**
+     * Everything except the seats and the drawn shapes, which make up 99% of a stadium. Both are
+     * null here, so that a client can tell this from a hall that has none and sends empty lists.
+     */
+    public EventSeatMapResponse withoutSeats() {
+        return new EventSeatMapResponse(eventId, hallId, hallName, seated, layoutWidth, layoutHeight, totalSeats,
+                availableCount, reservedCount, bookedCount, null, null, sections, stagePoints,
+                maxTicketsPerBooking, seatMap3d, venueStyle, missingTicketCount, tables, hallType,
+                architectureTemplate, appearance, rendererKey, rendererVersion);
     }
 }

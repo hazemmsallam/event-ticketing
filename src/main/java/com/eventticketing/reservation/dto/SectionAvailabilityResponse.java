@@ -26,6 +26,6 @@ public record SectionAvailabilityResponse(
         SectionShape shapeKind,
         List<PointItem> points,
         String color,
-        long missingTicketCount
+        long missingTicketCount, long blockedCount
 ) {
 }

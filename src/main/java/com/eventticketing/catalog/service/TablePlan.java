@@ -15,22 +15,21 @@ public final class TablePlan {
 
     public TablePlan(Event event) {
         var hall = event.getHall();
-        var configured = hall.getLayoutObjects().stream().filter(t -> t.getTableKey() != null).toList();
+        var configured = hall.getTables().stream().filter(t -> t.getTableKey() != null).toList();
         if (configured.isEmpty()) return;
         Map<Long, EventTableOverride> overrides = event.getTableOverrides().stream()
                 .collect(Collectors.toMap(EventTableOverride::getTableId, o -> o));
-        Map<String, List<Seat>> members = hall.getSeats().stream().filter(s -> s.getTableKey() != null)
-                .collect(Collectors.groupingBy(Seat::getTableKey));
+        Map<Long, List<Seat>> members = hall.getSeats().stream().filter(s -> s.getTable() != null)
+                .collect(Collectors.groupingBy(s -> s.getTable().getId()));
         for (var table : configured) {
             var override = overrides.remove(table.getId());
             String selling = override == null ? table.getSellingMode() : override.getSellingMode();
             String ticket = override == null ? table.getTicketMode() : override.getTicketMode();
             Section section = table.getSection();
-            List<Seat> seats = members.getOrDefault(table.getTableKey(), List.of());
+            List<Seat> seats = members.getOrDefault(table.getId(), List.of());
             List<Long> ids = seats.stream().map(Seat::getId).sorted().toList();
             int capacity = ids.isEmpty() ? table.getGuestCapacity() : ids.size();
-            if (table.getObjectType() != LayoutObjectType.TABLE || section == null
-                    || section.getBookingMode() != SectionBookingMode.SEATED || capacity <= 0
+            if (section == null || section.getBookingMode() != SectionBookingMode.SEATED || capacity <= 0
                     || seats.stream().anyMatch(s -> s.getSection() == null
                     || !section.getId().equals(s.getSection().getId()))) {
                 throw new BusinessRuleException("Check the section and chairs for table " + table.getLabel());

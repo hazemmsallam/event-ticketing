@@ -56,7 +56,7 @@ public record EventResponse(
                 e.getStartAt(),
                 e.getEndAt(),
                 e.getStatus(),
-                e.getMaxCapacity(),
+                e.getHall().getCapacity(),
                 limit,
                 e.isSeatMap3d(),
                 OrganizerResponse.from(e.getOrganizer()),

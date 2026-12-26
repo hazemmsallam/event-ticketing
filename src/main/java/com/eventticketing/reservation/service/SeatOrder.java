@@ -1,11 +1,11 @@
 package com.eventticketing.reservation.service;
 
-import com.eventticketing.catalog.domain.LayoutObject;
-import com.eventticketing.catalog.domain.LayoutObjectType;
 import com.eventticketing.catalog.domain.Seat;
+import com.eventticketing.catalog.domain.VenueTable;
 import com.eventticketing.common.exception.BusinessRuleException;
 
 import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /** One section, including unavailable seats. Numbering is only a fallback for old layouts without geometry. */
@@ -18,19 +18,32 @@ final class SeatOrder {
         Table(String label, double x, double y, double radius) {
             this(label, x, y, radius, null);
         }
+
+        static Table fromFootprint(String label, String key, int x, int y, int width, int depth) {
+            return new Table(label, x + width / 2.0, y + depth / 2.0, Math.hypot(width, depth) / 2, key);
+        }
     }
 
-    static List<Table> tables(List<LayoutObject> objects) {
-        return objects.stream().filter(t -> t.getObjectType() == LayoutObjectType.TABLE && t.getLabel() != null
+    static List<Table> tables(List<VenueTable> tables) {
+        return tables.stream().filter(t -> t.getLabel() != null
                 && t.getLayoutX() != null && t.getLayoutY() != null && t.getLayoutWidth() != null && t.getLayoutDepth() != null)
-                .map(t -> new Table(t.getLabel(), t.getLayoutX() + t.getLayoutWidth()/2.0,
-                        t.getLayoutY() + t.getLayoutDepth()/2.0, Math.hypot(t.getLayoutWidth(), t.getLayoutDepth())/2, t.getTableKey()))
+                .map(t -> Table.fromFootprint(t.getLabel(), t.getTableKey(), t.getLayoutX(),
+                        t.getLayoutY(), t.getLayoutWidth(), t.getLayoutDepth()))
                 .toList();
     }
 
     static List<Block> blocks(List<Seat> section, List<Table> tables) {
+        return blocks(section, tables, Seat::getStandKey);
+    }
+
+    static List<Block> blocks(List<Seat> section, List<Table> tables, Function<Seat, String> physicalKey) {
+        return blocks(section, tables, physicalKey, Seat::getTableKey);
+    }
+
+    static List<Block> blocks(List<Seat> section, List<Table> tables, Function<Seat, String> physicalKey,
+                              Function<Seat, String> tableKey) {
         var rows = section.stream().collect(Collectors.groupingBy(
-                s -> new Row(s.getRowIndex(), s.getRowLabel(), s.getTableKey(), s.getStandKey()),
+                s -> new Row(s.getRowIndex(), s.getRowLabel(), tableKey.apply(s), physicalKey.apply(s)),
                 LinkedHashMap::new, Collectors.toList()));
         List<Block> blocks = new ArrayList<>();
         rows.forEach((row, seats) -> orderRow(row, seats, tables, blocks));

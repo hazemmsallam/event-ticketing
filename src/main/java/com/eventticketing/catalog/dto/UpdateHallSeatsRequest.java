@@ -29,13 +29,32 @@ public record UpdateHallSeatsRequest(
         @Valid List<SectionItem> sections,
         /** Omitted/null keeps the stage. An empty list restores the default. */
         List<PointItem> stagePoints,
-        @jakarta.validation.constraints.Pattern(regexp = "(GOLD|ROSE|NIGHT|AUDITORIUM)-(GOLD|SILVER)") String venueStyle,
+        @jakarta.validation.constraints.Pattern(regexp = "(GOLD|ROSE|NIGHT|AUDITORIUM|ROMAN)-(GOLD|SILVER)") String venueStyle,
         /** Acknowledges the impact on linked events. Never skips reservation or inventory checks. */
         Boolean confirmTableChanges,
         /** Omit to keep the physical plan. An explicit list replaces it. */
         @Valid @jakarta.validation.constraints.Size(max = 500)
-        List<@NotNull StandItem> stands
+        List<@NotNull StandItem> stands,
+        @jakarta.validation.constraints.Pattern(regexp = "[A-Z][A-Z0-9_]{0,31}")
+        String architectureTemplate,
+        /** Choices of the stadium builder. Omitted/null keeps the saved ones while the template stays the same. */
+        StadiumDesign stadiumDesign
 ) {
+    public UpdateHallSeatsRequest(Integer width, Integer height, List<SeatEditItem> seats,
+                                  List<LayoutObjectItem> objects, List<SectionItem> sections,
+                                  List<PointItem> stagePoints, String venueStyle, Boolean confirmTableChanges,
+                                  List<StandItem> stands, String architectureTemplate) {
+        this(width, height, seats, objects, sections, stagePoints, venueStyle, confirmTableChanges, stands,
+                architectureTemplate, null);
+    }
+
+    public UpdateHallSeatsRequest(Integer width, Integer height, List<SeatEditItem> seats,
+                                  List<LayoutObjectItem> objects, List<SectionItem> sections,
+                                  List<PointItem> stagePoints, String venueStyle, Boolean confirmTableChanges,
+                                  List<StandItem> stands) {
+        this(width, height, seats, objects, sections, stagePoints, venueStyle, confirmTableChanges, stands, null);
+    }
+
     public UpdateHallSeatsRequest(Integer width, Integer height, List<SeatEditItem> seats,
                                   List<LayoutObjectItem> objects, List<SectionItem> sections,
                                   List<PointItem> stagePoints, String venueStyle, Boolean confirmTableChanges) {

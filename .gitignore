@@ -27,4 +27,5 @@ bin/
 
 ### Uploaded media (local dev only; served at /uploads/**) ###
 /uploads/
+/viewer/node_modules/
 

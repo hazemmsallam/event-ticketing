@@ -91,7 +91,6 @@ public class EventService {
         event.setEndAt(request.endAt());
         event.setOrganizer(organizer);
         event.setHall(hall);
-        syncCapacityFromHall(event);
         event.setStatus(EventStatus.DRAFT);
 
         return toResponse(eventRepository.save(event));
@@ -136,7 +135,6 @@ public class EventService {
             event.getTableOverrides().clear();
         }
         if (event.getStatus() == EventStatus.PUBLISHED) requireTablesWithinLimit(event);
-        syncCapacityFromHall(event);
         return toResponse(event);
     }
 
@@ -178,14 +176,15 @@ public class EventService {
     public EventResponse setPricing(Long eventId, SetEventPricingRequest request) {
         Event event = lockEvent(eventId);
         Hall hall = event.getHall();
-        event.clearPricing();
+        var currentPrices = event.getPricing().stream()
+                .collect(Collectors.toMap(p -> p.getSection().getId(), p -> p));
 
         if (hall.getSections().isEmpty()) {
             throw new BusinessRuleException(
                     "Hall '" + hall.getName() + "' has no sections. Add a section before setting prices.");
         }
 
-        Map<Long, Section> byId = hall.getSections().stream()
+        Map<Long, Section> byId = hall.getSections().stream().filter(Section::sellable)
                 .collect(Collectors.toMap(Section::getId, Function.identity()));
         Set<Long> seen = new HashSet<>();
         for (PricingItem item : request.prices()) {
@@ -197,8 +196,12 @@ public class EventService {
             if (!seen.add(item.sectionId())) {
                 throw new BusinessRuleException("Duplicate price for section '" + section.getName() + "'.");
             }
-            event.addPricing(new EventPricing(section, item.price()));
+            EventPricing previous = currentPrices.get(item.sectionId());
+            if (previous == null) event.addPricing(new EventPricing(section, item.price()));
+            else previous.setPrice(item.price());
         }
+        event.getPricing().removeIf(p -> !seen.contains(p.getSection().getId()));
+        if (event.getStatus() == EventStatus.PUBLISHED) requirePricingComplete(event);
         return toResponse(event);
     }
 
@@ -216,21 +219,10 @@ public class EventService {
         if (target == EventStatus.PUBLISHED) {
             requirePricingComplete(event);
             requireTablesWithinLimit(event);
-            // The hall layout may have changed since the event was created.
-            syncCapacityFromHall(event);
         }
         event.setStatus(target);
         if (target == EventStatus.CANCELLED) reservations.releaseCancelledEventHolds(event);
         return toResponse(event);
-    }
-
-    /**
-     * An event can sell exactly what its hall holds: every seat plus each general-admission
-     * section's capacity. Bookings enforce this through per-seat and per-section checks; the stored
-     * value is kept in step for display.
-     */
-    private void syncCapacityFromHall(Event event) {
-        event.setMaxCapacity(event.getHall().getCapacity());
     }
 
     /** Poster, tagline, featured flag and the tag set, all optional on write. */
@@ -261,7 +253,7 @@ public class EventService {
     private void requirePricingComplete(Event event) {
         Hall hall = event.getHall();
 
-        if (hall.getSections().isEmpty()) {
+        if (hall.getSections().stream().noneMatch(Section::sellable)) {
             throw new BusinessRuleException("Cannot publish: the hall has no sections.");
         }
         if (hall.isSeated() && hall.getSeats().stream().anyMatch(seat -> seat.getSection() == null)) {
@@ -274,7 +266,7 @@ public class EventService {
                 .collect(Collectors.toSet());
         for (Section section : hall.getSections()) {
             // Prices live only on the event: there is no hall-level fallback to inherit.
-            if (!pricedSections.contains(section.getId())) {
+            if (section.sellable() && !pricedSections.contains(section.getId())) {
                 throw new BusinessRuleException(
                         "Cannot publish: missing price for section '" + section.getName() + "'.");
             }

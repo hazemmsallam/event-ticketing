@@ -13,15 +13,15 @@ export function nearestSeatId(section,point,chairs){
 
 // The editor supplies seat widths and the renderer computes the height of
 // each riser. Estimate seated eye height from the model, below the ceiling.
-export function seatedPose(chair,stage,ceiling){
+export function seatedPose(chair,stage,ceiling,eye=2.25,rise){
     const {x,z,w,base}=chair;
-    const y=Math.min(ceiling-8,base+Math.max(40,2.25*w));
+    const y=Math.min(ceiling-8,base+(rise??Math.max(40,eye*w)));
     return facingStage(x,y,z,stage);
 }
 
 // The GA preview uses the same standing height as the walk-through.
-export function standingPose(point,floor,stage,ceiling,theatre){
-    const y=Math.min(ceiling-8,floor+(theatre?65:70));
+export function standingPose(point,floor,stage,ceiling,theatre,rise=theatre?65:70){
+    const y=Math.min(ceiling-8,floor+rise);
     return facingStage(point.x,y,point.y,stage);
 }
 

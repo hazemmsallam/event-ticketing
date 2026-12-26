@@ -83,7 +83,7 @@ public class HallVideoService {
     private Hall removeCurrent(long hallId) {
         Hall hall = halls.findByIdForUpdate(hallId)
                 .orElseThrow(() -> ResourceNotFoundException.of("Hall", hallId));
-        if (hall.getLayoutParent() != null) {
+        if (!hall.isOriginalLayout()) {
             throw new BusinessRuleException("Edit the video on the main hall. All layouts share its video.");
         }
         VideoRef previous = hall.getVideoRef();
@@ -92,7 +92,7 @@ public class HallVideoService {
         return hall;
     }
 
-    private static boolean mp4Header(byte[] header, long size) {
+    public static boolean mp4Header(byte[] header, long size) {
         if (header.length < 16) return false;
         int boxSize = ByteBuffer.wrap(header).getInt();
         if (boxSize < 16 || boxSize > size || !"ftyp".equals(new String(header, 4, 4, StandardCharsets.US_ASCII))) {

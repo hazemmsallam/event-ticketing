@@ -32,6 +32,11 @@ import java.util.Set;
 @Setter
 @NoArgsConstructor
 public class Event extends BaseEntity {
+    @ElementCollection
+    @CollectionTable(name="event_seat_block", joinColumns=@JoinColumn(name="event_id"))
+    @Column(name="seat_id", nullable=false)
+    private Set<Long> blockedSeatIds = new LinkedHashSet<>();
+
 
     @Column(name = "name", nullable = false)
     private String name;
@@ -81,12 +86,8 @@ public class Event extends BaseEntity {
 
     /** Pinned layout, including its own section and seat IDs. Use hall.venue() for shared metadata. */
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "hall_id", nullable = false)
+    @JoinColumn(name = "layout_id", nullable = false)
     private Hall hall;
-
-    /** Tickets this event can sell; always the hall's capacity (seats plus GA capacity). */
-    @Column(name = "max_capacity", nullable = false)
-    private int maxCapacity;
 
     /** Null means the configured server default, independent of venue capacity. */
     @Column(name = "max_tickets_per_booking")
