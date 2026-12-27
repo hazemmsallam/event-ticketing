@@ -17,7 +17,7 @@ test('a flat floor keeps the banquet renderer, while raised tiers and admission 
 });
 import {nearestSeatId,seatedPose,standingPose} from '../../../viewer/v1/stage-guide.js';
 import {selectionModel,tapTracker,pickedSeat} from '../../../viewer/v1/seat-input.js';
-import {attachViewer} from '../../../viewer/v1/viewer.js';
+import {attachViewer} from '../../../viewer/v1/viewer-session.js';
 import {constrainHallZoom,fitDepthRange,focusSection,lockMapRotation,openVenue,sectionAt,
     tableTarget,pickFurniture} from '../../../viewer/v1/studio-camera.js';
 

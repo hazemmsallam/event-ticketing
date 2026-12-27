@@ -27,8 +27,17 @@ public record CreateEventRequest(
         @Deprecated @Min(1) Integer maxCapacity,
         @Min(1) Integer maxTicketsPerBooking,
         Boolean seatMap3d,
-        @Min(1) Long layoutId
+        @Min(1) Long layoutId,
+        Boolean allowViewSwitch
 ) {
+    public CreateEventRequest(String name, String description, String category, String imageUrl,
+                              String tagline, Boolean featured, Set<String> tags, Instant startAt,
+                              Instant endAt, Long organizerId, Long hallId, Integer maxCapacity,
+                              Integer maxTicketsPerBooking, Boolean seatMap3d, Long layoutId) {
+        this(name, description, category, imageUrl, tagline, featured, tags, startAt, endAt,
+                organizerId, hallId, maxCapacity, maxTicketsPerBooking, seatMap3d, layoutId, null);
+    }
+
     public CreateEventRequest(String name, String description, String category, String imageUrl,
                               String tagline, Boolean featured, Set<String> tags, Instant startAt,
                               Instant endAt, Long organizerId, Long hallId, Integer maxCapacity,

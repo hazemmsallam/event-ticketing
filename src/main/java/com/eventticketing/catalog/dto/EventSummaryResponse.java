@@ -36,6 +36,7 @@ public record EventSummaryResponse(
         boolean seated,
         BigDecimal startingPrice,
         boolean seatMap3d,
+        boolean allowViewSwitch,
         Long layoutId,
         String layoutName
 ) implements VenuePresentation {
@@ -58,6 +59,7 @@ public record EventSummaryResponse(
                 e.getHall().isSeated(),
                 startingPrice(e),
                 e.isSeatMap3d(),
+                e.isAllowViewSwitch(),
                 e.getHall().getId(),
                 e.getHall().getLayoutName()
         );

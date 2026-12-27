@@ -96,6 +96,9 @@ public class Event extends BaseEntity {
     @Column(name = "seat_map_3d", nullable = false)
     private boolean seatMap3d;
 
+    @Column(name = "allow_view_switch", nullable = false)
+    private boolean allowViewSwitch;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "appearance", columnDefinition = "json")
     private VenueAppearance appearance;

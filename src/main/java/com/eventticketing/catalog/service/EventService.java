@@ -84,6 +84,9 @@ public class EventService {
         if (request.seatMap3d() != null) {
             event.setSeatMap3d(request.seatMap3d());
         }
+        if (request.allowViewSwitch() != null) {
+            event.setAllowViewSwitch(request.allowViewSwitch());
+        }
         if (request.maxTicketsPerBooking() != null) {
             event.setMaxTicketsPerBooking(request.maxTicketsPerBooking());
         }
@@ -117,6 +120,9 @@ public class EventService {
         applyContentFields(event, request);
         if (request.seatMap3d() != null) {
             event.setSeatMap3d(request.seatMap3d());
+        }
+        if (request.allowViewSwitch() != null) {
+            event.setAllowViewSwitch(request.allowViewSwitch());
         }
         if (request.maxTicketsPerBooking() != null) {
             event.setMaxTicketsPerBooking(request.maxTicketsPerBooking());

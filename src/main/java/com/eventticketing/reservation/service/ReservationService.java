@@ -1189,7 +1189,7 @@ public class ReservationService {
                     owner == null ? seatPriceOrNull(event, seat) : null, status, ticketMissing, event.getBlockedSeatIds().contains(seat.getId())));
         }
 
-        List<SeatMapObject> layoutObjects = SeatMapObject.forHall(hall, event.isSeatMap3d(), event.effectiveAppearance());
+        List<SeatMapObject> layoutObjects = SeatMapObject.forHall(hall, event.isSeatMap3d() || event.isAllowViewSwitch(), event.effectiveAppearance());
 
         List<SectionAvailabilityResponse> sections = hall.getSections().stream().filter(Section::sellable)
                 .map(section -> sectionAvailability(event, section, seatedTally, now, closed))
@@ -1207,7 +1207,7 @@ public class ReservationService {
                 items, layoutObjects, sections, hall.getStagePoints(), properties.limitFor(event),
                 event.isSeatMap3d(), hall.legacyVenueStyle(), missing, tables,
                 hall.getHallType(), hall.getArchitectureTemplate(), event.effectiveAppearance(),
-                hall.rendererKey(), hall.rendererVersion());
+                hall.rendererKey(), hall.rendererVersion(), event.isAllowViewSwitch());
     }
 
     private List<TableAvailability> tableAvailability(Event event, TablePlan plan, Instant now,

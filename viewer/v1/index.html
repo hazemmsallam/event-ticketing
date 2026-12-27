@@ -5,12 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Choose seats</title>
-  <link rel="modulepreload" href="./viewer.js">
-  <link rel="modulepreload" href="./mobile-core.js">
   <link rel="stylesheet" href="./viewer.css">
 </head>
 <body>
-  <nav aria-label="Venue view">
+  <header>
+    <div id="modes" role="group" aria-label="Map style" hidden>
+      <button type="button" aria-controls="scene">2D</button>
+      <button type="button" aria-controls="scene">3D</button>
+    </div>
+  <nav aria-label="Venue view" hidden>
     <button id="fit3" type="button" aria-pressed="true" aria-controls="scene">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5v9l-9 5-9-5V8Zm0 9 9-4m-9 4L3 8m9 4v10"/></svg>Hall
     </button>
@@ -25,10 +28,10 @@
     </button>
     <button id="face3" type="button" hidden aria-controls="scene">Face stage</button>
   </nav>
+  </header>
   <main id="scene" aria-label="Interactive seat map" aria-describedby="help3"></main>
   <p id="help3">Pinch to zoom · Tap a chair to select</p>
   <div id="status" role="status" aria-live="polite">Preparing the hall…</div>
   <script src="./bridge.js"></script>
-  <script type="module" src="./viewer.js"></script>
 </body>
 </html>

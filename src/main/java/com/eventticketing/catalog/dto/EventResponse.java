@@ -27,6 +27,7 @@ public record EventResponse(
         int maxCapacity,
         int maxTicketsPerBooking,
         boolean seatMap3d,
+        boolean allowViewSwitch,
         OrganizerResponse organizer,
         HallSummaryResponse hall,
         List<PricingResponse> pricing,
@@ -59,6 +60,7 @@ public record EventResponse(
                 e.getHall().getCapacity(),
                 limit,
                 e.isSeatMap3d(),
+                e.isAllowViewSwitch(),
                 OrganizerResponse.from(e.getOrganizer()),
                 HallSummaryResponse.from(e.getHall()),
                 pricing, tables, e.getHall().getId(), e.getHall().getLayoutName(), layoutEdit

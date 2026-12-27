@@ -354,8 +354,24 @@ class MixedBookingServiceTest {
         var flat = service.getSeatMap(EVENT);
         assertThat(flat.seatMap3d()).isFalse();
         assertThat(flat.venueStyle()).isNull();
-        assertThat(json.valueToTree(flat).has("viewerUrl")).isFalse();
-        assertThat(json.valueToTree(EventSummaryResponse.from(event)).has("viewerVersion")).isFalse();
+        for (boolean switchable : List.of(false, true)) {
+            event.setAllowViewSwitch(switchable);
+            for (boolean three : List.of(false, true)) {
+                event.setSeatMap3d(three);
+                var map = service.getSeatMap(EVENT);
+                String mode = three ? "3D" : "2D";
+                for (var dto : List.of(map, map.withoutSeats(), EventSummaryResponse.from(event))) {
+                    var body = json.valueToTree(dto);
+                    assertThat(body.path("viewerUrl").asText()).isEqualTo("/viewer/v1/index.html");
+                    assertThat(body.path("viewerVersion").asInt()).isOne();
+                    assertThat(body.at("/viewerConfig/defaultMode").asText()).isEqualTo(mode);
+                    assertThat(body.at("/viewerConfig/modes")).isEqualTo(
+                            json.valueToTree(switchable ? List.of("2D", "3D") : List.of(mode)));
+                }
+                assertThat(map.seats()).isEqualTo(flat.seats());
+            }
+        }
+        event.setAllowViewSwitch(false);
         hall.setVenueStyle("NIGHT-SILVER");
         event.setSeatMap3d(true);
         var perspective = service.getSeatMap(EVENT);

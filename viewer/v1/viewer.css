@@ -86,3 +86,22 @@ canvas { position:absolute; inset:0; display:block; width:100%; height:100% }
     button svg,#help3 { display:none }
     #status { top:48px; bottom:auto }
 }
+
+header { display:flex; align-items:center; justify-content:center; gap:6px; min-width:0 }
+header [hidden] { display:none !important }
+#modes {
+    display:flex; gap:2px; padding:3px; margin-top:5px;
+    border:1px solid #ffe2ba40; border-radius:15px; background:#231d2a;
+}
+#modes button { padding-inline:11px }
+#modes:not([hidden]) + nav button { padding-inline:clamp(5px,2vw,12px) }
+@media(max-width:430px) {
+    #modes:not([hidden]) + nav svg { display:none }
+    #modes:not([hidden]) + nav button { font-size:12px; padding-inline:6px }
+    #modes button { padding-inline:8px }
+}
+@media(max-width:355px) {
+    header { gap:2px }
+    #modes:not([hidden]) + nav button { font-size:11px; padding-inline:4px }
+    #modes button { padding-inline:6px }
+}

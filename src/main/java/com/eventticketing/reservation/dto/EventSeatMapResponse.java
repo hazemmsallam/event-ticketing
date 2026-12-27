@@ -41,7 +41,7 @@ public record EventSeatMapResponse(
         com.eventticketing.catalog.domain.HallType hallType,
         String architectureTemplate,
         com.eventticketing.catalog.dto.VenueAppearance appearance,
-        String rendererKey, Integer rendererVersion
+        String rendererKey, Integer rendererVersion, boolean allowViewSwitch
 ) implements VenuePresentation {
     public EventSeatMapResponse(Long eventId, Long hallId, String hallName, boolean seated,
                                 Integer layoutWidth, Integer layoutHeight, int totalSeats, long availableCount,
@@ -51,7 +51,7 @@ public record EventSeatMapResponse(
                                 String venueStyle, long missingTicketCount) {
         this(eventId, hallId, hallName, seated, layoutWidth, layoutHeight, totalSeats, availableCount, reservedCount,
                 bookedCount, seats, layoutObjects, sections, stagePoints, maxTicketsPerBooking, seatMap3d,
-                venueStyle, missingTicketCount, List.of(), null, null, null, null, null);
+                venueStyle, missingTicketCount, List.of(), null, null, null, null, null, false);
     }
 
     /**
@@ -62,6 +62,6 @@ public record EventSeatMapResponse(
         return new EventSeatMapResponse(eventId, hallId, hallName, seated, layoutWidth, layoutHeight, totalSeats,
                 availableCount, reservedCount, bookedCount, null, null, sections, stagePoints,
                 maxTicketsPerBooking, seatMap3d, venueStyle, missingTicketCount, tables, hallType,
-                architectureTemplate, appearance, rendererKey, rendererVersion);
+                architectureTemplate, appearance, rendererKey, rendererVersion, allowViewSwitch);
     }
 }
