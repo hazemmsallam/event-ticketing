@@ -22,6 +22,9 @@ public class Venue extends AuditedEntity {
     private String name;
     private String address;
 
+    @Column(name = "google_maps_url", length = 2048)
+    private String googleMapsUrl;
+
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "hall_type", nullable = false, length = 20)

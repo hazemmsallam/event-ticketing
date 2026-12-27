@@ -38,8 +38,17 @@ public record UpdateHallSeatsRequest(
         @jakarta.validation.constraints.Pattern(regexp = "[A-Z][A-Z0-9_]{0,31}")
         String architectureTemplate,
         /** Choices of the stadium builder. Omitted/null keeps the saved ones while the template stays the same. */
-        StadiumDesign stadiumDesign
+        StadiumDesign stadiumDesign,
+        @Valid HallDesign hallDesign
 ) {
+    public UpdateHallSeatsRequest(Integer width, Integer height, List<SeatEditItem> seats,
+                                  List<LayoutObjectItem> objects, List<SectionItem> sections,
+                                  List<PointItem> stagePoints, String venueStyle, Boolean confirmTableChanges,
+                                  List<StandItem> stands, String architectureTemplate, StadiumDesign stadiumDesign) {
+        this(width, height, seats, objects, sections, stagePoints, venueStyle, confirmTableChanges, stands,
+                architectureTemplate, stadiumDesign, null);
+    }
+
     public UpdateHallSeatsRequest(Integer width, Integer height, List<SeatEditItem> seats,
                                   List<LayoutObjectItem> objects, List<SectionItem> sections,
                                   List<PointItem> stagePoints, String venueStyle, Boolean confirmTableChanges,

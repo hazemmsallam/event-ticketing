@@ -38,6 +38,20 @@ nav.seated #stage3 svg,#stage3.standing svg { display:none }
     #stage3 { padding-inline:7px }
 }
 #scene { position:relative; touch-action:none; overflow:hidden }
+#stadium-controls {
+    display:flex; justify-content:center; align-items:center; flex-wrap:wrap;
+    padding:4px 5px; gap:5px; min-width:0;
+}
+#stadium-controls button {
+    background:#211c29; border:1px solid #ffffff32; color:#ffdec0;
+    min-height:40px; padding:0 clamp(7px,3vw,15px); font-size:12px; touch-action:manipulation;
+}
+#stadium-controls button:active { background:#443448 }
+/* Reuse the hint row on phones and leave the gesture hint available to screen readers. */
+#stadium-controls ~ #help3 {
+    position:absolute; width:1px; height:1px; min-height:0;
+    padding:0; overflow:hidden; clip-path:inset(50%);
+}
 /* The visual pin shares the map's tap/drag recognizer and the Spot view button.
    Its tip tracks the projected ground point, including during a pinch or pan. */
 .spot-pin {

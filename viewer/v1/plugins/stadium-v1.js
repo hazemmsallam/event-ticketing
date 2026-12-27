@@ -1,4 +1,4 @@
-import {stadiumScreen,seatClearance} from './stadium-screen-v1.js';
+import {stadiumScreen,seatClearance,mountStadiumControl} from './stadium-screen-v1.js';
 // Amman International Stadium: a two-tier bowl around an athletics track with a roofed main stand.
 // The model is in metres from the centre spot: x along the pitch, z toward the south stand, y up.
 // The saved layout places it (its stage is the pitch) and owns every section, price and numbered seat.
@@ -1243,7 +1243,7 @@ export function build({THREE:T,surfaces=[],scene,root,keep,width:W,height:H,appe
         setRoof(roofOverride);
         request();
     };
-    renderer.domElement.parentElement.append(roofControl);
+    mountStadiumControl(renderer.domElement.parentElement,roofControl,keep);
     keep({dispose:()=>roofControl.remove()});
     const updateScreen=stadiumScreen({T,media,screens,renderer,keep,request,arabic,blockers});
     function updateDetail(eye,pixel,{camera,eyeLevel,top}){

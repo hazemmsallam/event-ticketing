@@ -217,6 +217,10 @@ public class Hall extends AuditedEntity {
     @Column(name = "stadium_design", columnDefinition = "json")
     private com.eventticketing.catalog.dto.StadiumDesign stadiumDesign;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "hall_design", columnDefinition = "json")
+    private com.eventticketing.catalog.dto.HallDesign hallDesign;
+
     public record VideoRef(Type type, String id) {
         public enum Type { YOUTUBE, SERVICE }
     }

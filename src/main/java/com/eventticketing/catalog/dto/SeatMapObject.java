@@ -60,7 +60,8 @@ public sealed interface SeatMapObject permits LayoutObjectResponse, SeatMapObjec
             if (!"STANDARD".equals(hall.getArchitectureTemplate()) || !hall.getTables().isEmpty()
                     || !settings.isEmpty() || appearance != null || !stands.isEmpty()) {
                 objects.add(new SeatingTiers(new TierData(settings, appearance, stands, hall.getArchitectureTemplate(), hall.getVenueStyle(),
-                        hall.rendererKey(), hall.rendererVersion(), hall.getStadiumMedia(), hall.getStadiumDesign())));
+                        hall.rendererKey(), hall.rendererVersion(), hall.getStadiumMedia(), hall.getStadiumDesign(),
+                        hall.getHallDesign() == null ? null : hall.getHallDesign().viewerScene())));
             }
         }
         return objects;
@@ -75,9 +76,10 @@ public sealed interface SeatMapObject permits LayoutObjectResponse, SeatMapObjec
                     @JsonInclude(JsonInclude.Include.NON_EMPTY) List<StandView> stands,
                     String architectureTemplate, String baseStyle, String rendererKey, Integer rendererVersion,
                     @JsonInclude(JsonInclude.Include.NON_NULL) StadiumMedia stadiumMedia,
-                    @JsonInclude(JsonInclude.Include.NON_NULL) StadiumDesign stadiumDesign) {
+                    @JsonInclude(JsonInclude.Include.NON_NULL) StadiumDesign stadiumDesign,
+                    @JsonInclude(JsonInclude.Include.NON_NULL) HallDesign.Scene hallScene) {
         public TierData(Map<String, SectionTiering> sections, VenueAppearance appearance) {
-            this(sections, appearance, List.of(), "STANDARD", null, null, null, null, null);
+            this(sections, appearance, List.of(), "STANDARD", null, null, null, null, null, null);
         }
 
         public TierData(Map<String, SectionTiering> sections) {

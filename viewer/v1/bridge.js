@@ -19,6 +19,7 @@
                     window.venueScreenInline = layout?.supportsInlineScreen === true;
                     window.venueScreenAutoplay = layout?.screenAutoplay === true || layout?.mutedScreenAutoplay === true;
                     const media = layout?.layoutObjects?.find(o => o.objectType === 'SEATING_TIERS')?.viewerData;
+                    if (media?.hallScene && layout?.sections?.length) layout.sections[0].hallScene = media.hallScene;
                     if (media?.stadiumMedia && media.stands?.length) {
                         media.stands[0].stadiumMedia = {...media.stadiumMedia, playable: layout.supportsStadiumVideo === true};
                     }

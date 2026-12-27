@@ -11,6 +11,7 @@ public record HallSummaryResponse(
         Long id,
         String name,
         String address,
+        String googleMapsUrl,
         int capacity,
         boolean seated,
         List<String> imageUrls,
@@ -20,7 +21,7 @@ public record HallSummaryResponse(
 ) {
     public static HallSummaryResponse from(Hall h) {
         var venue = h.venue();
-        return new HallSummaryResponse(venue.getId(), venue.getName(), venue.getAddress(), h.getCapacity(),
+        return new HallSummaryResponse(venue.getId(), venue.getName(), venue.getAddress(), venue.getGoogleMapsUrl(), h.getCapacity(),
                 h.isSeated(), venue.getImageUrls(), HallVideo.from(venue.getVideoRef()), venue.preferredLayoutId(),
                 venue.getHallType());
     }

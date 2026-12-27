@@ -92,11 +92,55 @@ public class HallService {
 		this.eventPricingRepository = eventPricingRepository;
 	}
 
+    // A missing field from an older client preserves the pin. An empty field explicitly clears it.
+    private void setLocation(Hall hall, String address, String link) {
+        String label = address == null ? "" : address.strip();
+        if (label.length() > 255 || label.matches("(?i)^https?://.*")) {
+            throw new BusinessRuleException("Enter a street address and put the link in Google Maps.");
+        }
+        hall.setAddress(label.isEmpty() ? null : label);
+        if (link == null) return;
+        String url = link.strip();
+        if (!url.isEmpty() && !isGoogleMapsLink(url)) {
+            throw new BusinessRuleException("Paste a valid Google Maps location link.");
+        }
+        if (!url.isEmpty() && label.isEmpty()) {
+            throw new BusinessRuleException("Enter the address to show on mobile.");
+        }
+        hall.venue().setGoogleMapsUrl(url.isEmpty() ? null : url);
+    }
+
+    static boolean isGoogleMapsLink(String value) {
+        if (value == null || value.length() > 2048) return false;
+        try {
+            var uri = java.net.URI.create(value);
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+                    || uri.getRawUserInfo() != null || uri.getPort() != -1) return false;
+            String path = uri.getRawPath();
+            boolean query = uri.getRawQuery() != null && !uri.getRawQuery().isBlank();
+            return switch (uri.getHost().toLowerCase(java.util.Locale.ROOT)) {
+                case "maps.app.goo.gl" -> path.matches("/[A-Za-z0-9_-]+/?");
+                case "goo.gl" -> path.matches("/maps/[A-Za-z0-9_-]+/?");
+                case "maps.google.com", "maps.google.jo" ->
+                        (path.isEmpty() || path.equals("/")) && query || hasMapTarget(path, query);
+                case "google.com", "www.google.com", "google.jo", "www.google.jo" -> hasMapTarget(path, query);
+                default -> false;
+            };
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    private static boolean hasMapTarget(String path, boolean query) {
+        return path.startsWith("/maps/") && path.length() > 6
+                || (path.equals("/maps") || path.equals("/maps/")) && query;
+    }
+
 	@Transactional
 	public HallResponse create(CreateHallRequest request) {
 		Hall hall = new Hall();
 		hall.setName(request.name());
-		hall.setAddress(request.address());
+		setLocation(hall, request.address(), request.googleMapsUrl());
 		hall.setSeated(request.seated());
 		if (request.hallType() != null) hall.setHallType(request.hallType());
 
@@ -175,7 +219,7 @@ public class HallService {
 			}
 		}
 		hall.setName(request.name());
-		hall.setAddress(request.address());
+		setLocation(hall, request.address(), request.googleMapsUrl());
 		if (request.hallType() != null) hall.setHallType(request.hallType());
 		return HallResponse.from(hall);
 	}
@@ -183,6 +227,9 @@ public class HallService {
 	@Transactional
 	public HallResponse updateLayout(Long id, UpdateSeatLayoutRequest request) {
 		Hall hall = lockLayout(id);
+		if (hall.getHallDesign() != null) {
+			throw new BusinessRuleException("Reload the layout and save from V2 or Hall Builder 3D.");
+		}
 		if (!hall.isSeated()) {
 			throw new BusinessRuleException("Only seated halls have a seat layout.");
 		}
@@ -246,6 +293,7 @@ public class HallService {
 		Hall hall = hallRepository.findByIdForUpdate(id)
 				.orElseThrow(() -> ResourceNotFoundException.of("Hall", id));
 		Set<Long> assigned = ticketStock.protectedSeatIds(id);
+        applyHallDesign(hall, request, assigned);
 		if (!hall.isSeated()) {
 			throw new BusinessRuleException("Only seated halls have a seat layout.");
 		}
@@ -447,7 +495,66 @@ public class HallService {
 		return HallResponse.from(hall);
 	}
 
-	private boolean usesTableLayout(Event event) {
+	private void applyHallDesign(Hall hall, UpdateHallSeatsRequest request, Set<Long> assigned) {
+        var design = request.hallDesign();
+        var previous = hall.getHallDesign();
+        if (design == null) {
+            if (previous != null || "CUSTOM_HALL".equals(request.architectureTemplate())) {
+                throw new BusinessRuleException("Reload the layout and save from V2 or Hall Builder 3D.");
+            }
+            return;
+        }
+        if (!"CUSTOM_HALL".equals(request.architectureTemplate()) || hall.getHallType() != HallType.REGULAR
+                || request.stands() == null || request.sections() == null || request.layoutObjects() == null
+                || request.stagePoints() == null || request.stadiumDesign() != null) {
+            throw new BusinessRuleException("Provide a complete 3D design for a regular hall.");
+        }
+        if (design.revision() != (previous == null ? 0 : previous.revision())) {
+            throw new ConflictException("This design was changed elsewhere. Reload before editing.");
+        }
+        if (design.version() != 2) {
+            throw new ConflictException("Reopen the layout before saving. Both editors now use the saved layout.");
+        }
+        if (previous == null && !hall.getStands().isEmpty()) {
+            if (hall.getArchitectureTemplate() != null && !"STANDARD".equals(hall.getArchitectureTemplate())
+                    && !"CUSTOM".equals(hall.getArchitectureTemplate())) {
+                throw new ConflictException("Keep this venue template. Create a new layout for a custom room.");
+            }
+            // When first attaching a room to a V2 plan, do not overwrite a changed or unrelated plan.
+            var submitted = request.seats().stream().map(SeatEditItem::id).collect(Collectors.toSet());
+            var submittedSections = request.sections().stream().map(SectionItem::id).collect(Collectors.toSet());
+            if (hall.getSeats().stream().anyMatch(s -> !submitted.contains(s.getId()))
+                    || hall.getSections().stream().anyMatch(s -> !submittedSections.contains(s.getId()))) {
+                throw new ConflictException("Save the room before removing existing seats or sections.");
+            }
+        } else if (previous == null && (!hall.getSeats().isEmpty() || !hall.getSections().isEmpty()
+                || !hall.getLayoutElements().isEmpty() || hall.getStagePoints() != null && !hall.getStagePoints().isEmpty())) {
+            throw new ConflictException("Assign the layout to surfaces in V2 first.");
+        }
+        StageOutline.validateRing(design.scene().outline(), request.layoutWidth(), request.layoutHeight(), "Room", 2000);
+        // Both editors submit the same reconciled layout. No builder slot or recipe
+        // participates in matching a chair, table or section to its physical parent.
+        // A regenerated row may move a sold chair without changing its label.
+        if (!hall.getSeats().isEmpty()) {
+            var existing = hall.getSeats().stream().collect(Collectors.toMap(Seat::getId, Function.identity()));
+            List<Long> moved = new ArrayList<>();
+            for (var row : request.seats()) {
+                var seat = existing.get(row.id());
+                if (seat != null && (!Objects.equals(row.layoutX(), seat.getLayoutX())
+                        || !Objects.equals(row.layoutY(), seat.getLayoutY())
+                        || !Objects.equals(row.rotationDegrees(), seat.getRotationDegrees()))) {
+                    moved.add(seat.getId());
+                }
+            }
+            if (moved.stream().anyMatch(assigned::contains)) {
+                throw new BusinessRuleException("Cannot move seats assigned to imported tickets. Use a new layout.");
+            }
+            rejectBookedSeats(moved, existing, "move");
+        }
+        hall.setHallDesign(design.nextRevision());
+    }
+
+    private boolean usesTableLayout(Event event) {
 		return event.getStatus() != EventStatus.DRAFT || event.isExternalSeatTickets()
 				|| !event.getTableOverrides().isEmpty() || bookingRepository.sumConfirmedQuantity(event.getId()) > 0
 				|| bookingRepository.sumReservedQuantity(event.getId(), clock.instant()) > 0;

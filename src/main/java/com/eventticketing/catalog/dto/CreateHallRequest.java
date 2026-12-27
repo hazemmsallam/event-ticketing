@@ -18,8 +18,13 @@ public record CreateHallRequest(
         Integer numColumns,
         SeatNumberingScheme numberingScheme,
         Integer capacity,
-        HallType hallType
+        HallType hallType,
+        String googleMapsUrl
 ) {
+    public CreateHallRequest(String name, String address, boolean seated, Integer numRows, Integer numColumns, SeatNumberingScheme numberingScheme, Integer capacity, HallType hallType) {
+        this(name, address, seated, numRows, numColumns, numberingScheme, capacity, hallType, null);
+    }
+
     public CreateHallRequest(String name, String address, boolean seated, Integer numRows, Integer numColumns,
                              SeatNumberingScheme numberingScheme, Integer capacity) {
         this(name, address, seated, numRows, numColumns, numberingScheme, capacity, null);

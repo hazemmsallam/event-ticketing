@@ -1,4 +1,4 @@
-import {stadiumScreen,seatClearance} from './stadium-screen-v1.js';
+import {stadiumScreen,seatClearance,mountStadiumControl} from './stadium-screen-v1.js';
 // A stadium built from choices: its shape and, for each side, the blocks, tiers, rows, roof and what every block sells.
 // The model is in metres from the centre spot: x along the pitch, z toward the opposite stand, y up.
 // The same formulas place the numbered seats of the layout and draw the steps under them.
@@ -1118,7 +1118,7 @@ export function build({THREE:T,surfaces=[],scene,root,keep,width:W,height:H,stag
         Object.assign(button.style,{position:'absolute',top:'10px',right:'12px',zIndex:'5',
             background:'#211c29ed',color:'#ffdec0',border:'1px solid #ffffff40',borderRadius:'12px',
             padding:'0 14px',minHeight:'42px',fontSize:'13px',fontWeight:'600',touchAction:'manipulation'});
-        guard(button);renderer.domElement.parentElement.append(button);
+        guard(button);mountStadiumControl(renderer.domElement.parentElement,button,keep);
         keep({dispose:()=>button.remove()});
         return button;
     };

@@ -31,6 +31,33 @@ export function seatClearance(furniture,X,Z,S,side,min) {
     return min;
 }
 
+// The mobile player is composited above the whole WebView. Keep its controls
+// outside the canvas so moving the camera cannot place a board on a button.
+export function mountStadiumControl(host,button,keep) {
+    if(typeof window.venueSend!=='function'||host.id!=='scene'){
+        host.append(button);
+        return;
+    }
+    let bar=document.getElementById('stadium-controls');
+    if(!bar){
+        bar=document.createElement('div');
+        bar.id='stadium-controls';
+        bar.setAttribute('role','group');
+        bar.setAttribute('aria-label',document.documentElement.lang==='ar'?'خيارات الستاد':'Stadium controls');
+        host.after(bar);
+        keep({dispose:()=>bar.remove()});
+    }
+    button.removeAttribute('style');
+    bar.append(button);
+}
+
+// For a visible board the perspective denominator is positive. Its vertical
+// extrema are at its corners. Park the player if it would cover either toolbar.
+export function fitsCanvas([,b,,d,,f,g,h]){
+    return f>=0 && f<=1 && f+b>=0 && f+b<=1+g && f+d>=0 && f+d<=1+h &&
+        f+b+d>=0 && f+b+d<=1+g+h;
+}
+
 export function stadiumScreen({T,media,screens,renderer,keep,request,arabic,blockers}) {
     const mobile=typeof window.venueSend==='function',inline=window.venueScreenInline===true;
     const yt=/^[A-Za-z0-9_-]{11}$/.test(media?.youtubeId||'');
@@ -44,13 +71,13 @@ export function stadiumScreen({T,media,screens,renderer,keep,request,arabic,bloc
         padding:'0 12px',minHeight:'42px',fontSize:'13px',touchAction:'manipulation'});
     for(const type of ['pointerdown','pointermove','pointerup','pointercancel','dblclick'])
         play.addEventListener(type,e=>e.stopPropagation());
-    host.append(play);
     const sound=play.cloneNode(false);
     sound.style.top='60px';
+    mountStadiumControl(host,play,keep);
+    if(mp4)mountStadiumControl(host,sound,keep);
     sound.style.display='none';
     sound.textContent=arabic?'تشغيل الصوت':'Unmute';
     sound.onclick=e=>{e.stopPropagation();if(video){video.muted=false;sound.style.display='none';}};
-    if(mp4)host.append(sound);
     let camera,active,frame,video,material,down,raf,last,disposed=false;
     let autoplay=!mobile||(!yt&&inline)||window.venueScreenAutoplay===true;
     let ready=false,timer;
@@ -100,7 +127,7 @@ export function stadiumScreen({T,media,screens,renderer,keep,request,arabic,bloc
     }
     function visible(s){
         const m=projection(T,s,camera);
-        if(!m)return null;
+        if(!m||(mobile&&!fitsCanvas(m)))return null;
         const center=s.getWorldPosition(new T.Vector3()).project(camera);
         if(Math.abs(center.x)>1||Math.abs(center.y)>1)return null;
         ray.setFromCamera(center,camera);

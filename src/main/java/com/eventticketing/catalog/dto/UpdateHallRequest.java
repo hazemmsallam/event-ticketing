@@ -9,8 +9,13 @@ import jakarta.validation.constraints.NotBlank;
 public record UpdateHallRequest(
         @NotBlank String name,
         String address,
-        HallType hallType
+        HallType hallType,
+        String googleMapsUrl
 ) {
+    public UpdateHallRequest(String name, String address, HallType hallType) {
+        this(name, address, hallType, null);
+    }
+
     public UpdateHallRequest(String name, String address) {
         this(name, address, null);
     }

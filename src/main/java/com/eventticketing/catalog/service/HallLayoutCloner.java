@@ -32,6 +32,7 @@ final class HallLayoutCloner {
         copy.setAppearance(source.getAppearance());
         copy.setStadiumMedia(source.getStadiumMedia());
         copy.setStadiumDesign(source.getStadiumDesign());
+        copy.setHallDesign(source.getHallDesign());
         if (!source.getStands().isEmpty()) {
             copy.setStands(source.getStands().stream().map(stand -> new StandItem(
                     stand.key(), stand.name(), new ArrayList<>(stand.points()), copyTiering(stand.tiering()),

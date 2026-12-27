@@ -692,6 +692,7 @@ export function openVenue(host,layout,events,plan,modules){
         if(orbit.getDistance()>=orbit.maxDistance-1e-5)focusedSection=null;
         request();
     });
+    const hallChairShapes=sections.find(g=>g.o.source?.hallScene)?.o.source.hallScene.chairShapes;
     const furniture=[];
     function populate(){
     furniture.length=0;
@@ -702,7 +703,7 @@ export function openVenue(host,layout,events,plan,modules){
             const depth=t.d||t.h,p=rotate(o,t.renderCenterX??(t.x+t.w/2),t.y+depth/2);
             const center=centers.get(t.rowLabel);
             const angle=center?Math.atan2(p.x-center.x,p.y-center.y):-(o.angle+(t.renderRotation??t.rotation??0))*Math.PI/180;
-            furniture.push({p,t,depth,angle,color:o.color});
+            furniture.push({p,t,depth,angle,color:o.color,chairShape:hallChairShapes?.[o.name]});
         }
     }
     }
@@ -853,7 +854,8 @@ export function openVenue(host,layout,events,plan,modules){
         floor.wrapS=floor.wrapT=T.RepeatWrapping;const pitch=212;floor.repeat.set(W/pitch,H/pitch);
         const floorMat=keep(new T.MeshStandardMaterial(auditorium?{color:finish?.trim??0xffebcb,roughness:.84}:
             arena?{color:finish?.arena??0x34313c,roughness:.48}:{map:floor,roughness:.67}));
-        if(!auditorium)add(box,floorMat,W/2,-6,H/2,W,12,H);
+        const shapedFloor=plan.plugin==='custom-hall' && sections.some(g=>g.o.source?.hallScene);
+        if(!auditorium&&!shapedFloor)add(box,floorMat,W/2,-6,H/2,W,12,H);
         // Feathered ambient shadows under the room and under each furniture group.
         const shade=document.createElement('canvas');shade.width=shade.height=128;
         const sc=shade.getContext('2d'),fade=sc.createRadialGradient(64,64,4,64,64,64);
@@ -1301,7 +1303,7 @@ export function openVenue(host,layout,events,plan,modules){
         const fabric=keep(new T.MeshStandardMaterial({roughness:.85}));
         const trim=keep(new T.MeshStandardMaterial({metalness:.32,roughness:.34}));
         const bead=keep(new T.TorusGeometry(.435,.018,5,24)),row=[];
-        for(const {p,t,angle:a,color,depth} of furniture){
+        for(const {p,t,angle:a,color,depth,chairShape} of furniture){
             const {x,y:z}=p,w=t.renderWidth??t.w;
             if(t.shape){
                 const geo=t.shape==='CIRCLE'?cylinder:box;
@@ -1334,9 +1336,18 @@ export function openVenue(host,layout,events,plan,modules){
                 for(const u of [-.33,.33])for(const v of [-.3,.3])part(box,gold,u,.26,v,.072,.52,.072);
                 part(soft,gold,0,.52,0,.91,.12,.88);
                 part(soft,fabric,0,.63,0,.89,.18,.85);
-                part(oval,trim,0,1.02,.365,.98,1.1,.17);
-                part(oval,fabric,0,1.02,.365,.86,.99,.21);
-                for(const side of [-1,1])part(bead,trim,0,1.02,.365+side*.047,.98,1.12,1);
+                if(chairShape==='square'||chairShape==='armchair'){
+                    part(soft,trim,0,1.08,.365,.94,1,.16);
+                    part(soft,fabric,0,1.08,.365,.86,.92,.20);
+                    if(chairShape==='armchair')for(const side of [-1,1]){
+                        part(soft,fabric,side*.42,.81,0,.14,.49,.83);
+                        part(soft,trim,side*.42,1.06,0,.15,.055,.84);
+                    }
+                }else{
+                    part(oval,trim,0,1.02,.365,.98,1.1,.17);
+                    part(oval,fabric,0,1.02,.365,.86,.99,.21);
+                    for(const side of [-1,1])part(bead,trim,0,1.02,.365+side*.047,.98,1.12,1);
+                }
                 part(soft,trim,0,.55,0,.93,.035,.89);
                 part(soft,fabric,0,.71,0,.82,.085,.76);
                 for(const side of [-1,1])part(box,gold,side*.27,.83,.37,.05,.56,.05);
