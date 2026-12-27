@@ -9,9 +9,9 @@ import java.time.Instant;
 import java.util.Set;
 
 public record CreateEventRequest(
-        @NotBlank String name,
-        String description,
-        String category,
+        @NotBlank @Size(max = 255) String name,
+        @Size(max = 2000) String description,
+        @Size(max = 80) String category,
         @Size(max = 500) String imageUrl,
         @Size(max = 200) String tagline,
         Boolean featured,

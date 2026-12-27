@@ -63,6 +63,9 @@ export function stadiumScreen({T,media,screens,renderer,keep,request,arabic,bloc
     const yt=/^[A-Za-z0-9_-]{11}$/.test(media?.youtubeId||'');
     const mp4=media?.mp4Url;
     if((!yt&&!mp4)||(mobile&&(!media.playable||(!inline&&!yt))))return ()=>{};
+    // The projected YouTube board on phones is signage. Its entire touch
+    // area belongs to the map. Keep manual controls for legacy hosts.
+    const displayOnly=mobile&&inline&&yt&&window.venueScreenAutoplay===true;
     const canvas=renderer.domElement,host=canvas.parentElement,ray=new T.Raycaster();
     const play=document.createElement('button');
     play.type='button';
@@ -73,8 +76,10 @@ export function stadiumScreen({T,media,screens,renderer,keep,request,arabic,bloc
         play.addEventListener(type,e=>e.stopPropagation());
     const sound=play.cloneNode(false);
     sound.style.top='60px';
-    mountStadiumControl(host,play,keep);
-    if(mp4)mountStadiumControl(host,sound,keep);
+    if(!displayOnly){
+        mountStadiumControl(host,play,keep);
+        if(mp4)mountStadiumControl(host,sound,keep);
+    }
     sound.style.display='none';
     sound.textContent=arabic?'تشغيل الصوت':'Unmute';
     sound.onclick=e=>{e.stopPropagation();if(video){video.muted=false;sound.style.display='none';}};
@@ -209,7 +214,7 @@ export function stadiumScreen({T,media,screens,renderer,keep,request,arabic,bloc
         e.stopImmediatePropagation();
         if(e.type==='pointerup'&&Math.hypot(e.clientX-p.x,e.clientY-p.y)<7&&hit(e)===p.s)start(p.s);
     }
-    const events={pointerdown:press,pointerup:release,pointercancel:release};
+    const events=displayOnly?{}:{pointerdown:press,pointerup:release,pointercancel:release};
     for(const [name,fn] of Object.entries(events))canvas.addEventListener(name,fn,true);
     const hide=()=>{
         // Lifecycle changes are independent of camera motion.

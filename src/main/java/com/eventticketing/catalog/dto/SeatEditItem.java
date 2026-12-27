@@ -6,6 +6,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 /**
  * One seat in a full-hall reconcile ({@code PUT /api/halls/{id}/seats}).
@@ -16,8 +17,8 @@ import jakarta.validation.constraints.Pattern;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record SeatEditItem(
         Long id,
-        @NotBlank String label,
-        @NotBlank String rowLabel,
+        @NotBlank @Size(max = 16) String label,
+        @NotBlank @Size(max = 8) String rowLabel,
         @NotNull @Min(1) Integer rowIndex,
         @NotNull @Min(1) Integer seatNumber,
         @NotNull @Min(0) Integer layoutX,

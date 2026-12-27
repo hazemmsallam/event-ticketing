@@ -28,4 +28,7 @@ bin/
 ### Uploaded media (local dev only; served at /uploads/**) ###
 /uploads/
 /viewer/node_modules/
+/viewer/v1/manifest.json
+/viewer/v1/bundles/
+/viewer/v1/manifest.json.*.tmp
 

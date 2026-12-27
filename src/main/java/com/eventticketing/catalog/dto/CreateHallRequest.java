@@ -4,6 +4,7 @@ import com.eventticketing.catalog.domain.HallType;
 import com.eventticketing.catalog.domain.SeatNumberingScheme;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 /**
  * A seated hall starts empty unless rows and columns are supplied to generate a grid.
@@ -11,8 +12,8 @@ import jakarta.validation.constraints.NotBlank;
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record CreateHallRequest(
-        @NotBlank String name,
-        String address,
+        @NotBlank @Size(max = 255) String name,
+        @Size(max = 255) String address,
         boolean seated,
         Integer numRows,
         Integer numColumns,

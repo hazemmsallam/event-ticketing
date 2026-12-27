@@ -111,6 +111,11 @@ public record HallDesign(
                        @Min(0) @Max(12000) double x, @Min(0) @Max(12000) double y,
                        @Min(-10000) @Max(10000) double r, @DecimalMin("0.5") @Max(2) double s,
                        boolean on, @Min(0) @Max(100) double half) {}
+    /** Pixel offsets in the local frame of the first surface corner. Zero inner radius means straight. */
+    public record TreadFrame(@Min(-60000) @Max(60000) double dx, @Min(-60000) @Max(60000) double dy,
+                             @Min(0) @Max(50000) double inner, @Min(1) @Max(12000) double pitch,
+                             @Min(-4) @Max(4) double turn) {}
+
     public record Scene(@NotNull @Pattern(regexp="classic|luxe|theatre|expo") String look,
                         @Min(4) @Max(20) double height,
                         @NotNull @Size(min=3,max=2000) List<@NotNull PointItem> outline,
@@ -119,7 +124,15 @@ public record HallDesign(
                                 @NotBlank @Size(max=65536) String> textures,
                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
                         @Size(max=500) Map<@NotBlank @Size(max=120) String,
-                            @NotNull @Pattern(regexp="round|square|armchair") String> chairShapes) {
+                            @NotNull @Pattern(regexp="round|square|armchair") String> chairShapes,
+                        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+                        @Size(max=500) Map<@Pattern(regexp="hall-[a-z0-9-]{1,59}") String,
+                            @NotNull @Valid TreadFrame> treadFrames) {
+        public Scene(String look, double height, List<PointItem> outline, List<Prop> props,
+                     Map<String, String> textures, Map<String, String> chairShapes) {
+            this(look, height, outline, props, textures, chairShapes, null);
+        }
+
         // Only small JPEG tiles travel with the scene. No external URLs or SVG.
         @AssertTrue(message="Invalid material. Use a JPEG tile up to 256 pixels.")
         @com.fasterxml.jackson.annotation.JsonIgnore
@@ -140,6 +153,12 @@ public record HallDesign(
                 return false;
             }
         }
+    }
+
+    public HallDesign withTreadFrames(Map<String, TreadFrame> frames) {
+        var updated = new Scene(scene.look(), scene.height(), scene.outline(), scene.props(),
+                scene.textures(), scene.chairShapes(), frames);
+        return new HallDesign(version, revision, state, ring, sections, updated);
     }
 
     public Scene viewerScene() {

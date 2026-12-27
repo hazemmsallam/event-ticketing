@@ -48,14 +48,17 @@ public sealed interface SeatMapObject permits LayoutObjectResponse, SeatMapObjec
                     }
                 }
                 admission.values().forEach(ids -> ids.sort(Long::compareTo));
-                // A single GA section already carries the complete outline. Split sections
-                // need the shared parent to keep the steps continuous across price zones.
-                stands = hall.getStands().stream().filter(s -> admission.getOrDefault(s.key(), List.of()).size() != 1
+                // Builder treads are anchored to the physical surface, even for one GA
+                // section. Other single-zone layouts can reuse the admission outline.
+                stands = hall.getStands().stream().filter(s -> hall.getHallDesign() != null && s.key().startsWith("hall-")
+                        || admission.getOrDefault(s.key(), List.of()).size() != 1
                         || hall.getSections().stream().anyMatch(zone -> zone.additionalSurfaceKeys().contains(s.key()) || s.key().equals(zone.surfaceKey())
                                 && !s.points().equals(zone.getPoints())))
                         .map(s -> new StandView(s.key(), s.name(), s.points(), s.tiering(),
                                 members.getOrDefault(s.key(), List.of()), s.type(), s.steps(),
-                                admission.getOrDefault(s.key(), List.of()))).toList();
+                                admission.getOrDefault(s.key(), List.of()),
+                                s.type() == SurfaceType.FLAT && hall.getSections().stream().anyMatch(section ->
+                                        s.key().equals(section.surfaceKey()) && section.getBookingMode() == SectionBookingMode.SEATED))).toList();
             }
             if (!"STANDARD".equals(hall.getArchitectureTemplate()) || !hall.getTables().isEmpty()
                     || !settings.isEmpty() || appearance != null || !stands.isEmpty()) {
@@ -63,13 +66,20 @@ public sealed interface SeatMapObject permits LayoutObjectResponse, SeatMapObjec
                         hall.rendererKey(), hall.rendererVersion(), hall.getStadiumMedia(), hall.getStadiumDesign(),
                         hall.getHallDesign() == null ? null : hall.getHallDesign().viewerScene())));
             }
+        } else if (hall.getHallDesign() != null) {
+            var scene = hall.getHallDesign().scene();
+            // 2D needs only the wall footprint, never the texture tiles or 3D furniture.
+            var outline = new HallDesign.Scene(scene.look(), scene.height(), scene.outline(), List.of(), null, null);
+            objects.add(new SeatingTiers(new TierData(Map.of(), null, List.of(), hall.getArchitectureTemplate(),
+                    null, null, null, null, null, outline)));
         }
         return objects;
     }
 
     record StandView(String key, String name, List<PointItem> points, SectionTiering tiering, List<Long> seatIds,
                      SurfaceType type, Integer steps,
-                     @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Long> admissionSectionIds) {}
+                     @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Long> admissionSectionIds,
+                     @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean hasSeating) {}
 
     record TierData(Map<String, SectionTiering> sections,
                     @JsonInclude(JsonInclude.Include.NON_NULL) VenueAppearance appearance,

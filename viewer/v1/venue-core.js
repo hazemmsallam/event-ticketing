@@ -692,7 +692,7 @@ export function openVenue(host,layout,events,plan,modules){
         if(orbit.getDistance()>=orbit.maxDistance-1e-5)focusedSection=null;
         request();
     });
-    const hallChairShapes=sections.find(g=>g.o.source?.hallScene)?.o.source.hallScene.chairShapes;
+    const hallChairShapes=studio.hallScene?.chairShapes;
     const furniture=[];
     function populate(){
     furniture.length=0;
@@ -789,8 +789,14 @@ export function openVenue(host,layout,events,plan,modules){
     function buildPlugin(){
         const root=new T.Group();
         scene.add(root);
+        const surfaces=groups.map(g=>g.o);
+        // The v1 plugin reads room metadata from a source object. The first
+        // priced section can be absent on vacant or fully split layouts.
+        if(plan.plugin==='custom-hall'&&studio.hallScene&&surfaces.length){
+            surfaces[0]={...surfaces[0],source:{...surfaces[0].source,hallScene:studio.hallScene}};
+        }
         room=modules.buildPlugin({THREE:T,root,keep,width:W,height:H,ceiling,appearance,
-            stagePoints:layout.stagePoints??[],surfaces:groups.map(g=>g.o),
+            stagePoints:layout.stagePoints??[],surfaces,
             scene,renderer,request,sections,furniture,label,targets,blockers,chairs,isAdmission})??null;
         if(!room)return false;
         stageAim=room.aim;pendants=room.pendants;
@@ -854,7 +860,7 @@ export function openVenue(host,layout,events,plan,modules){
         floor.wrapS=floor.wrapT=T.RepeatWrapping;const pitch=212;floor.repeat.set(W/pitch,H/pitch);
         const floorMat=keep(new T.MeshStandardMaterial(auditorium?{color:finish?.trim??0xffebcb,roughness:.84}:
             arena?{color:finish?.arena??0x34313c,roughness:.48}:{map:floor,roughness:.67}));
-        const shapedFloor=plan.plugin==='custom-hall' && sections.some(g=>g.o.source?.hallScene);
+        const shapedFloor=plan.plugin==='custom-hall' && studio.hallScene?.outline?.length>=3;
         if(!auditorium&&!shapedFloor)add(box,floorMat,W/2,-6,H/2,W,12,H);
         // Feathered ambient shadows under the room and under each furniture group.
         const shade=document.createElement('canvas');shade.width=shade.height=128;
@@ -867,8 +873,8 @@ export function openVenue(host,layout,events,plan,modules){
         const ac=ambient.getContext('2d');ac.shadowColor='#6d50384f';ac.shadowBlur=18;ac.shadowOffsetY=6;
         ac.fillStyle='#977756';ac.fillRect(38,38,436,436);
         const base=keep(new T.MeshBasicMaterial({map:keep(new T.CanvasTexture(ambient)),transparent:true,depthWrite:false}));
-        if(!auditorium)add(plane,base,W/2,-12.8,H/2,W*512/436,1,H*512/436);
-        if(!auditorium)for(const offset of [13,18]){
+        if(!auditorium&&!shapedFloor)add(plane,base,W/2,-12.8,H/2,W*512/436,1,H*512/436);
+        if(!auditorium&&!shapedFloor)for(const offset of [13,18]){
             for(const z of [offset,H-offset])add(box,gold,W/2,.16,z,W-2*offset,.28,1.4);
             for(const x of [offset,W-offset])add(box,gold,x,.16,H/2,1.4,.28,H-2*offset);
         }
@@ -1211,7 +1217,7 @@ export function openVenue(host,layout,events,plan,modules){
             scene.add(balconies);
             blockers.push(balconies);
         }
-        function drawTiers({tiers=[],tierSetting,balcony,curvedTreads}){
+        function drawTiers({tiers=[],tierSetting,balcony,curvedTreads,underside=0}){
             if(balcony||curvedTreads)return;
             const outdoor=tierSetting==='OUTDOOR';
             for(const {x,z,width,depth,height,front,angle=0} of tiers){
@@ -1220,7 +1226,7 @@ export function openVenue(host,layout,events,plan,modules){
                 const a=-angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
                 const band=Math.min(depth*.3,outdoor?3.2:1.8);
                 const edge=front*(depth-band)/2;
-                add(box,outdoor?concrete:riser,x,height/2,z,width,height,depth,a);
+                add(box,outdoor?concrete:riser,x,(height+underside)/2,z,width,height-underside,depth,a);
                 add(box,outdoor?safety:gold,x+edge*s,height,z+edge*c,width,1.2,band,a);
                 const marker=Math.min(4,width*.14);
                 for(const side of [-1,1]){

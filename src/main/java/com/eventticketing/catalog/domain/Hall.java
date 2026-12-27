@@ -1,6 +1,7 @@
 package com.eventticketing.catalog.domain;
 
 import com.eventticketing.common.domain.AuditedEntity;
+import com.eventticketing.catalog.dto.HallDesign;
 import com.eventticketing.catalog.dto.PointItem;
 import com.eventticketing.catalog.dto.StandItem;
 import com.eventticketing.catalog.dto.VenueAppearance;
@@ -29,6 +30,7 @@ import lombok.Setter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 /** A bookable layout. The legacy Java name is kept for existing booking and editor callers. */
@@ -219,7 +221,30 @@ public class Hall extends AuditedEntity {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "hall_design", columnDefinition = "json")
-    private com.eventticketing.catalog.dto.HallDesign hallDesign;
+    private HallDesign hallDesign;
+
+    // Keep hall_design readable by strict pre-V54 servers. Old writers advance
+    // the design revision without updating this column, invalidating stale frames.
+    private record Treads(long revision, Map<String, HallDesign.TreadFrame> frames) {}
+
+    @Getter(lombok.AccessLevel.NONE)
+    @Setter(lombok.AccessLevel.NONE)
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "hall_tread_frames", columnDefinition = "json")
+    private Treads hallTreadFrames;
+
+    public HallDesign getHallDesign() {
+        if (hallDesign == null || hallTreadFrames == null || hallTreadFrames.revision() != hallDesign.revision()) {
+            return hallDesign;
+        }
+        return hallDesign.withTreadFrames(hallTreadFrames.frames());
+    }
+
+    public void setHallDesign(HallDesign design) {
+        var frames = design == null ? null : design.scene().treadFrames();
+        hallTreadFrames = frames == null || frames.isEmpty() ? null : new Treads(design.revision(), Map.copyOf(frames));
+        hallDesign = frames == null ? design : design.withTreadFrames(null);
+    }
 
     public record VideoRef(Type type, String id) {
         public enum Type { YOUTUBE, SERVICE }

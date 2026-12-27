@@ -2,13 +2,14 @@ package com.eventticketing.catalog.dto;
 
 import com.eventticketing.catalog.domain.HallType;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 /**
  * Updates venue metadata only. Omitted hallType keeps the current classification.
  */
 public record UpdateHallRequest(
-        @NotBlank String name,
-        String address,
+        @NotBlank @Size(max = 255) String name,
+        @Size(max = 255) String address,
         HallType hallType,
         String googleMapsUrl
 ) {

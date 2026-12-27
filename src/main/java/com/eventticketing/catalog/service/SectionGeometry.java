@@ -57,7 +57,7 @@ public final class SectionGeometry {
                 seat.getLayoutHeight(), seat.getRotationDegrees());
     }
 
-    private static Area footprint(double x, double y, double width, double height, double rotation) {
+    static Area footprint(double x, double y, double width, double height, double rotation) {
         var transform = AffineTransform.getRotateInstance(Math.toRadians(rotation),
                 x + width / 2, y + height / 2);
         return new Area(transform.createTransformedShape(new Rectangle2D.Double(x, y, width, height)));

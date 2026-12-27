@@ -66,7 +66,7 @@ function facingEdges(points,angle){
 function fixedPlatform(g,config,points=g.points){
     const {o,chairs,tables}=g;
     const admission=config.mode==='TERRACE'&&o.surfaceUse!=='EMPTY';
-    const orient=admission||!!o.standKey&&!chairs.length;
+    const orient=admission||!!o.standKey&&(!chairs.length||o.standKey.startsWith('hall-'));
     const count=Object.keys(config.heights||{}).length;
     if(!count||count>30||tables.length||!points||(!o.points&&!orient)||points.length%2||
         (points.length===4&&!orient&&config.angle!==0)||
@@ -150,10 +150,126 @@ function fixedPlatform(g,config,points=g.points){
     return true;
 }
 
+// Builder arcs can face any wall. Opposite edges have different sampling
+// densities and either side can be cut by a room wall. Recover the common
+// centre from consecutive samples, then trim each tread to the saved outline.
+export function inferBuilderArc(points,rows){
+    if(points.length<8||!rows||rows>30)return null;
+    const votes=new Map();
+    for(let i=2;i<points.length;i++){
+        const a=points[i-2],b=points[i-1],c=points[i];
+        const u=b.x-a.x,v=b.y-a.y,s=c.x-a.x,t=c.y-a.y,det=2*(u*t-v*s);
+        if(Math.abs(det)<1e-6)continue;
+        const x=a.x+((u*u+v*v)*t-(s*s+t*t)*v)/det;
+        const y=a.y+((s*s+t*t)*u-(u*u+v*v)*s)/det;
+        const key=Math.round(100*x)+','+Math.round(100*y);
+        const candidate=votes.get(key)||{x,y,n:0};
+        candidate.n++;votes.set(key,candidate);
+    }
+    const centre=[...votes.values()].sort((a,b)=>b.n-a.n)[0];
+    if(!centre||centre.n<3)return false;
+    const radius=p=>Math.hypot(p.x-centre.x,p.y-centre.y);
+    const radii=points.map(radius),inner=Math.min(...radii),outer=Math.max(...radii);
+    const pitch=(outer-inner)/rows;
+    if(inner<1||pitch<1)return false;
+    return {x:centre.x,y:centre.y,inner,pitch,angle:0};
+}
+
+// Sample the same physical steps for the builder and the customer view.
+// All lengths, including entrance clearances, are in the caller's units.
+export function builderEdges(points,frame,rows,doors=[],unit=24){
+    const {x,y,inner,pitch,angle}=frame,curved=inner>0;
+    const cos=Math.cos(angle),sin=Math.sin(angle);
+    const values=points.map(p=>curved?Math.atan2(p.y-y,p.x-x):(p.x-x)*cos+(p.y-y)*sin);
+    if(curved){
+        // Follow connected polygon edges across the atan2 cut. On a full ring
+        // the actual seam can be much narrower than the spacing of arc vertices.
+        const turn=2*Math.PI;
+        for(let i=1;i<values.length;i++)
+            values[i]+=turn*Math.round((values[i-1]-values[i])/turn);
+        if(Math.abs(values.at(-1)-values[0])>Math.PI)return null;
+    }
+    const start=Math.min(...values),span=Math.max(...values)-start;
+    if(!Number.isFinite(span)||span<=0||(curved&&span>=2*Math.PI))return null;
+    const length=curved?span*(inner+rows*pitch):span;
+    const n=Math.max(12,Math.min(768,Math.ceil(length/(unit*(doors.length ? .10 : .32)))));
+    const edges=Array.from({length:rows+1},()=>[]);
+    for(let j=0;j<=n;j++){
+        const a=start+span*Math.max(1e-7,Math.min(1-1e-7,j/n));
+        const ox=curved?x:x+a*cos,oy=curved?y:y+a*sin;
+        const c=curved?Math.cos(a):-sin,s=curved?Math.sin(a):cos;
+        const hits=[];
+        for(let k=0;k<points.length;k++){
+            const p=points[k],q=points[(k+1)%points.length];
+            const u=p.x-ox,v=p.y-oy,dx=q.x-p.x,dy=q.y-p.y;
+            // Shared vertices must classify identically on adjacent edges.
+            const left=c*v-s*u,right=c*(q.y-oy)-s*(q.x-ox);
+            if((left>0)===(right>0))continue;
+            const r=(u*dy-v*dx)/(right-left);
+            if(!curved||r>0)hits.push(r);
+        }
+        if(hits.length!==2)return null;
+        let low=Math.min(...hits),high=Math.max(...hits);
+        for(const door of doors){
+            const ca=Math.cos(door.r),sa=Math.sin(door.r);
+            const dx=ox-door.x,dy=oy-door.y;
+            const exit=door.type==='exit',width=(exit?1.65:1.35)*unit;
+            let from=low,to=high;
+            // Intersect the line with the doorway in its local axes.
+            for(const [p,d,min,max] of [[dx*ca-dy*sa,c*ca-s*sa,-width,width],
+                    [dx*sa+dy*ca,c*sa+s*ca,-unit,(exit?2.1:2.3)*unit]]){
+                if(Math.abs(d)<1e-10){if(p<min||p>max)to=from;continue}
+                const l=(min-p)/d,h=(max-p)/d;
+                from=Math.max(from,Math.min(l,h));to=Math.min(to,Math.max(l,h));
+            }
+            if(to>from){
+                if(high-to<1e-6)high=from;
+                else if(from-low<1e-6)low=to;
+            }
+        }
+        for(let i=0;i<=rows;i++){
+            const r=Math.max(low,Math.min(high,inner+pitch*i));
+            edges[i].push({x:ox+c*r,y:oy+s*r});
+        }
+    }
+    return edges;
+}
+
+function builderPlatform(g,config){
+    const {points,o,chairs}=g,rows=o.source?.steps;
+    if(!rows||rows>30)return false;
+    const curved=o.surfaceType==='CURVED_TIERED',ref=g.treadFrame;
+    let frame;
+    if(ref&&curved===(ref.inner>0)){
+        const a=config.angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+        frame={x:points[0].x+ref.dx*c-ref.dy*s,y:points[0].y+ref.dx*s+ref.dy*c,
+            angle:a+ref.turn,pitch:ref.pitch,inner:ref.inner};
+    }else if(curved)frame=inferBuilderArc(points,rows);
+    if(!frame||!(frame.pitch>=1))return false;
+    const {x,y,angle,inner,pitch}=frame;
+    const edges=builderEdges(points,frame,rows,g.entrances);
+    if(!edges)return false;
+    const heights=Array.from({length:rows},(_,i)=>config.heights[i+1]);
+    const levels=heights.map(height=>({height,blocks:[],seats:0}));
+    for(const seat of chairs){
+        const u=o.x+seat.x+seat.w/2-x,v=o.y+seat.y+seat.h/2-y;
+        const r=curved?Math.hypot(u,v):v*Math.cos(angle)-u*Math.sin(angle);
+        const level=levels[Math.max(0,Math.min(rows-1,Math.floor((r-inner)/pitch)))];
+        level.seats++;seat.elevation=level.height;seat.layoutRotation=seat.rotation;
+    }
+    const tiers=heights.map((height,i)=>({height,outline:edges[i].concat([...edges[i+1]].reverse())}));
+    const admission=config.mode==='TERRACE';
+    if(admission)g.admissionTreads={edges,heights};
+    Object.assign(g,{levels,tiers,tierSetting:config.setting,tierPlan:config,balcony:{edges,heights,pitch,admission}});
+    return true;
+}
+
 // Also used by Venue Studio. Only modify the transient chair copies, never
 // the source seats, their labels, IDs or the layout's floor coordinates.
 export function layoutSeatingTiers(g, config, legacyArena=false){
     const {o,chairs,tables}=g;
+    const builder=o.standKey?.startsWith('hall-')&&config?.setting==='INDOOR';
+    if(builder&&config.heights&&builderPlatform(g,config))return;
     const vacant=o.standKey&&!chairs.length&&config?.mode==='TIERED';
     if(config?.mode==='TERRACE'||vacant){
         const radial=!o.angle&&radialBand(g.points);
@@ -197,16 +313,19 @@ export function layoutSeatingTiers(g, config, legacyArena=false){
     }
     // Multiple separately numbered blocks at the same depth share a level.
     // Allow for rotation and the one-pixel rounding in saved coordinates.
+    // Pre-frame builder layouts stored an integer angle. Separate blocks in
+    // one nominal 22.8 px tread can drift apart after projection.
+    const tolerance=legacy?1e-6:builder&&o.surfaceType==='TIERED'?8:1;
     const blocks=[...rows.values()].map(members=>{
         members.sort((a,b)=>a.u-b.u);
         const v=members.reduce((sum,p)=>sum+p.v,0)/members.length;
-        return {v,members,straight:members.every(p=>Math.abs(p.v-v)<=(legacy?1e-6:1))};
+        return {v,members,straight:members.every(p=>Math.abs(p.v-v)<=tolerance)};
     }).sort((a,b)=>a.v-b.v);
     if(legacy&&blocks.some(b=>!b.straight))return;
     const levels=[];
     for(const block of blocks){
         let level=levels.at(-1);
-        if(!level||block.v-level.v>(legacy?1e-6:1)){
+        if(!level||block.v-level.v>tolerance){
             level={v:block.v,blocks:[],seats:0};
             levels.push(level);
         }

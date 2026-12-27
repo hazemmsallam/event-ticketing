@@ -1,7 +1,40 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../../../viewer/v1/vendor/three/three.module.min.js';
-import {fitsCanvas,projection,seatClearance,toViewport} from '../../../viewer/v1/plugins/stadium-screen-v1.js';
+import {fitsCanvas,projection,seatClearance,stadiumScreen,toViewport} from '../../../viewer/v1/plugins/stadium-screen-v1.js';
+
+test('mobile YouTube board projects automatically without buttons or map gesture interceptors',async t=>{
+    const frames=[],cleanup=[];
+    const button=()=>({style:{},addEventListener(){},cloneNode:button,remove(){}});
+    globalThis.window={venueSend:m=>frames.push(m),venueScreenInline:true,venueScreenAutoplay:true,
+        innerWidth:800,innerHeight:600};
+    globalThis.document={createElement:button,addEventListener(){},removeEventListener(){}};
+    t.after(()=>{
+        for(const item of cleanup)item.dispose();
+        delete globalThis.window;
+        delete globalThis.document;
+    });
+    const canvas={parentElement:{append:()=>assert.fail('unexpected video control')},
+        addEventListener:()=>assert.fail('unexpected gesture handler'),
+        getBoundingClientRect:()=>({left:0,top:0,width:800,height:600})};
+    const screen=new T.Mesh(new T.PlaneGeometry(17.7,9.5));
+    const camera=new T.PerspectiveCamera(48,4/3,.1,400);
+    camera.position.set(0,0,30);
+    const ready=Promise.withResolvers();
+    const update=stadiumScreen({T,media:{youtubeId:'12345678901',playable:true},
+        screens:[screen],renderer:{domElement:canvas},blockers:[],keep:item=>cleanup.push(item),
+        request:ready.resolve});
+    await ready.promise;
+    update(camera);
+    assert.equal(frames[0].type,'stadiumFrame');
+    assert.equal(frames[0].values.length,8);
+    camera.position.z=-30;
+    update(camera);
+    assert.deepEqual(frames[1].values,Array(8).fill(0));
+    camera.position.z=30;
+    update(camera);
+    assert.deepEqual(frames[2],frames[0]);
+});
 
 test('mobile board stays clear of both toolbars even when only one corner crosses',()=>{
     assert.equal(fitsCanvas([.2,0,0,.2,.1,.3,0,0]),true);

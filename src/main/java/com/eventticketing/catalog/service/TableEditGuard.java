@@ -50,15 +50,7 @@ final class TableEditGuard {
             if (prior != null) checkFree(prior);
             if (next != null) checkFree(next);
             var table = next == null ? prior : next;
-            var id = table.object().getId();
-            if (id != null && overridden.contains(id)) {
-                throw new BusinessRuleException("Table " + table.label() + " is in use by a custom event offer."
-                        + " Keep its settings or clone this layout.");
-            }
-            if (id != null && importedTables.contains(id)) {
-                throw new BusinessRuleException("Table " + table.label() + " has an imported table pass."
-                        + " Keep its configuration or clone this layout.");
-            }
+            checkReferences(table);
             if (next != null) checkOffer(next);
             changed.add(table.object());
         }
@@ -85,6 +77,23 @@ final class TableEditGuard {
                 + (events.stream().anyMatch(Event::isExternalSeatTickets)
                     ? " Places without matching imported tickets cannot be sold." : "")
                 + " Review the changes before saving or clone the layout to keep events unchanged.");
+    }
+
+    void checkRemoval(HallTables.Table table) {
+        checkFree(table);
+        checkReferences(table);
+    }
+
+    private void checkReferences(HallTables.Table table) {
+        var id = table.object().getId();
+        if (id != null && overridden.contains(id)) {
+            throw new BusinessRuleException("Table " + table.label() + " is in use by a custom event offer."
+                    + " Keep its settings or clone this layout.");
+        }
+        if (id != null && importedTables.contains(id)) {
+            throw new BusinessRuleException("Table " + table.label() + " has an imported table pass."
+                    + " Keep its configuration or clone this layout.");
+        }
     }
 
     private void checkFree(HallTables.Table table) {

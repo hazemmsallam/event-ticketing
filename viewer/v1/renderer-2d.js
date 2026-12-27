@@ -67,6 +67,9 @@ export function openPlan(host,layout,events){
     if(!ctx||!(layout.layoutWidth>0&&layout.layoutHeight>0))throw Error('Invalid plan');
     const choice=selectionModel(layout.seats,events.toggle,events.announce);
     const {seats,tables}=inventory(layout);
+    const scene=layout.layoutObjects.find(o=>o.objectType==='SEATING_TIERS')?.viewerData?.hallScene
+        ??layout.sections.find(s=>s.hallScene)?.hallScene;
+    const room=scene?.outline?.length>=3?zone({points:scene.outline}):null;
     const zones=layout.sections.filter(s=>s.points?.length>=3).map(zone);
     const stage=layout.stagePoints?.length>=3?zone({points:layout.stagePoints,name:'STAGE'}):null;
     const W=layout.layoutWidth,H=layout.layoutHeight;
@@ -191,6 +194,10 @@ export function openPlan(host,layout,events){
         ctx.clearRect(0,0,width,height);
         ctx.textAlign='center';ctx.textBaseline='middle';
         ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);
+        if(room){
+            ctx.strokeStyle='#c6bcaf';ctx.lineWidth=3/scale;ctx.stroke(room.path);
+            ctx.clip(room.path);
+        }
         ctx.lineWidth=1.3/scale;
         for(const z of zones){
             const selected=admissions[z.clientKey]>0;
@@ -203,7 +210,7 @@ export function openPlan(host,layout,events){
             ctx.fillStyle=stadium?'#204838':'#40384b';ctx.fill(stage.path);
             ctx.strokeStyle='#c0afcf';ctx.stroke(stage.path);
         }
-        ctx.restore();
+        ctx.setTransform(dpr,0,0,dpr,0,0);
         for(const p of gates)access(p);
         for(const p of tables)tile(p,true);
         for(const p of seats)tile(p,false);
@@ -229,6 +236,7 @@ export function openPlan(host,layout,events){
             ctx.fill();
             text(w<30?'×'+qty:name,cx,cy,11,w-9,qty?'#28150b':'#fff');
         }
+        ctx.restore();
         if(first){first=false;events.rendered();}
     }
     function local(e){
@@ -237,6 +245,12 @@ export function openPlan(host,layout,events){
     }
     function tap(e){
         const point=local(e),u=(point.x-x)/scale,v=(point.y-y)/scale;
+        if(room){
+            ctx.save();ctx.resetTransform();
+            const inside=ctx.isPointInPath(room.path,u,v)&&!(stage&&ctx.isPointInPath(stage.path,u,v));
+            ctx.restore();
+            if(!inside)return;
+        }
         const p=hit(seats,u,v)??hit(tables,u,v);
         if(p?.tableId)return events.toggleTable(p.tableId);
         if(p?.seatId)return choice.tap(p.seatId);

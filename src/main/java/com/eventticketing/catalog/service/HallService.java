@@ -397,7 +397,28 @@ public class HallService {
 
 		// Every query flushes first, and a new seat has no section until the new sections are ready:
 		// ask about removed sections while the layout still holds saved seats only.
-		if (request.sections() != null) releaseRemovedSections(hall, request.sections());
+		if (request.sections() != null) releaseRemovedSections(hall, request.sections(), affected);
+        if (request.layoutObjects() != null && !hall.getTables().isEmpty()) {
+            // Free unique table keys and dependent foreign keys before replacing sections.
+            var retained = request.layoutObjects().stream()
+                    .filter(item -> item.objectType() == null || item.objectType() == LayoutObjectType.TABLE)
+                    .map(LayoutObjectItem::id).filter(Objects::nonNull).collect(Collectors.toSet());
+            var removed = hall.getTables().stream().filter(t -> !retained.contains(t.getId())).collect(Collectors.toSet());
+            if (!removed.isEmpty()) {
+                if (tableGuard != null) previousTables.values().stream()
+                        .filter(t -> removed.contains(t.object())).forEach(tableGuard::checkRemoval);
+                for (var item : request.seats()) {
+                    Seat seat = existingById.get(item.id());
+                    if (seat == null || !removed.contains(seat.getTable())) continue;
+                    if (item.tableKey() == null) {
+                        throw new BusinessRuleException("Detach the chairs before removing their table.");
+                    }
+                    seat.setTable(null);
+                }
+                hall.getTables().removeAll(removed);
+                entityManager.flush();
+            }
+        }
 
 		// Reversing a numbered row can exchange labels between two saved seats.
 		// Free reused labels first, without changing seat IDs or ticket links.
@@ -477,6 +498,7 @@ public class HallService {
                 throw new BusinessRuleException("Choose a section on a flat surface for every table.");
         }
 		HallStands.validate(hall);
+        RoomBounds.validate(hall);
 		HallStands.checkLivePrices(hall, affected);
 		long chairlessPlaces = HallTables.validate(hall, previousTables, request.layoutObjects());
 		validateAssignmentPositions(hall);
@@ -661,6 +683,23 @@ public class HallService {
 
 	private static boolean replacesWithTerraces(Hall hall, UpdateHallSeatsRequest request) {
 		var items = request.sections();
+		// Builder partitions survive as EMPTY when their inventory is removed.
+		// Require a complete replacement for every previously seated surface,
+		// including when an admission section already existed on that surface.
+		if (request.hallDesign() != null && "CUSTOM_HALL".equals(request.architectureTemplate())
+				&& items != null && request.stands() != null
+				&& items.stream().anyMatch(item -> item.bookingMode() == SectionBookingMode.EMPTY)) {
+			var surfaces = request.stands().stream().map(StandItem::key).collect(Collectors.toSet());
+			Set<String> covered = new HashSet<>();
+			boolean hasAdmission = false;
+			for (var item : items) {
+				if (item.surfaceKey() == null || !surfaces.contains(item.surfaceKey())) return false;
+				if (item.bookingMode() == SectionBookingMode.GENERAL_ADMISSION) hasAdmission = true;
+				else if (item.bookingMode() != SectionBookingMode.EMPTY) return false;
+				covered.add(item.surfaceKey());
+			}
+			return hasAdmission && hall.getSeats().stream().allMatch(seat -> covered.contains(seat.getStandKey()));
+		}
 		if (items == null || items.isEmpty() || items.stream().anyMatch(item -> !TieredSeating.isTerrace(item.tiering())
 				&& !(item.bookingMode() == SectionBookingMode.GENERAL_ADMISSION && item.surfaceKey() != null
 					&& !item.surfaceKey().isEmpty()))) {
@@ -737,7 +776,7 @@ public class HallService {
 	 * Everything that references a section must be resolved before it can be deleted, or the
 	 * FKs (seat.section_id, event_pricing.section_id, booking_ga_line.section_id) reject the delete.
 	 */
-	private void releaseRemovedSections(Hall hall, List<SectionItem> items) {
+	private void releaseRemovedSections(Hall hall, List<SectionItem> items, List<Event> affected) {
 		Set<Long> keptIds = keptSectionIds(items);
 		List<Long> removedIds = hall.getSections().stream().map(Section::getId).filter(id -> !keptIds.contains(id))
 				.toList();
@@ -750,7 +789,12 @@ public class HallService {
 					.map(Section::getName).collect(Collectors.joining(", "));
 			throw new BusinessRuleException("Cannot delete sections that have bookings: " + names + ".");
 		}
-		eventPricingRepository.deleteBySectionIdIn(removedIds);
+		// Keep managed event aggregates consistent with their orphan-removing collections.
+        for (Event event : affected) {
+            event.getPricing().removeIf(price -> removedIds.contains(price.getSection().getId()));
+        }
+        eventPricingRepository.deleteBySectionIdIn(removedIds);
+        entityManager.flush();
 	}
 
 	/** Reconcile the full section list, detaching seats from removed sections before the flush. */

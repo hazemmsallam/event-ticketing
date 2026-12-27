@@ -867,7 +867,7 @@ export function buildBalconies(groups,appearance={}){
     // automatic landings and stair links. An aisle must stay a real gap.
     const concrete=new T.Color(0x808995),safety=new T.Color(0xffc326);
     for(const band of [...bands,...curves]){
-        const {edges,heights,pitch}=band;
+        const {edges,heights,pitch,underside=0}=band;
         const curved=band.setting!=null,outdoor=band.setting==='OUTDOOR';
         const sideFinish=outdoor?concrete:oak,backFinish=outdoor?concrete:walnut;
         // Only the rectangular gallery has a centre aisle. Sampled arcs use
@@ -875,6 +875,7 @@ export function buildBalconies(groups,appearance={}){
         const admission=band.admission&&edges[0].length===2;
         for(const [i,height] of heights.entries()){
             const front=edges[i],back=edges[i+1];
+            if(underside>0)strip(back,front,underside,walnut);
             if(curved){
                 const nose=front.map((p,j)=>mix(p,back[j],Math.min(.16,1.5/pitch)));
                 strip(front,nose,height,outdoor?safety:cap);
@@ -886,11 +887,14 @@ export function buildBalconies(groups,appearance={}){
                 strip(nose,back,height,cap);
             }else strip(front,back,height,tint.get(band)??stone);
             for(let j=1;j<front.length;j++){
+                // A doorway or curved wall can end the bank before the last
+                // nominal row. Do not stack vertical faces on a collapsed tread.
+                if(gap(front[j-1],back[j-1])+gap(front[j],back[j])<1e-6)continue;
                 if(admission){
                     // A pale nosing makes each unseated step legible even at stage level.
                     // Split the riser at the aisle instead of overlaying coplanar faces.
                     const center=(edge,t)=>mix(edge[j-1],edge[j],t);
-                    const l=center(front,.48),r=center(front,.52),low=heights[i-1]??0;
+                    const l=center(front,.48),r=center(front,.52),low=heights[i-1]??underside;
                     const lip=i?Math.min(1.8,(height-low)*.25):0;
                     for(const [a,b] of [[front[j-1],l],[r,front[j]]]){
                         face(a,b,low,height-lip,oak);
@@ -898,15 +902,18 @@ export function buildBalconies(groups,appearance={}){
                     }
                     face(l,r,low,height,walnut);
                     quad(l,r,center(back,.52),center(back,.48),height+.15,height+.15,walnut);
-                }else face(front[j-1],front[j],heights[i-1]??0,height,curved||j%3?sideFinish:walnut);
+                }else face(front[j-1],front[j],heights[i-1]??underside,height,curved||j%3?sideFinish:walnut);
                 if(!curved&&!i&&height>pitch*.5)rim(front[j-1],front[j],height,height+pitch*.28);
-                if(i===heights.length-1)face(back[j-1],back[j],0,height,backFinish);
+                const next=edges[i+2];
+                if(!next||gap(back[j-1],next[j-1])+gap(back[j],next[j])<1e-6)
+                    face(back[j-1],back[j],underside,height,backFinish);
             }
-            for(const side of [0,-1])face(front.at(side),back.at(side),0,height,sideFinish);
+            for(const side of [0,-1])face(front.at(side),back.at(side),underside,height,sideFinish);
         }
     }
     const landingFrom=new Map();
     for(const a of bands)for(const b of bands){
+        if(a.underside||b.underside)continue;
         const last=a.edges.at(-1),first=b.edges[0];
         if(a.heights.at(-1)<b.heights[0]&&last.length===first.length&&
             last.every((p,j)=>gap(p,first[j])>.25*a.pitch&&gap(p,first[j])<2.25*a.pitch)){
@@ -920,7 +927,7 @@ export function buildBalconies(groups,appearance={}){
     // Connect matching ends across narrow radial aisles only. Each step
     // includes its riser. Wider gaps and different elevations stay open.
     for(const a of bands)for(const b of bands){
-        if(a===b)continue;
+        if(a===b||a.underside||b.underside)continue;
         const near=(x,y)=>gap(x,y)>.25*a.pitch&&gap(x,y)<2.25*a.pitch;
         const count=Math.min(a.heights.length,b.heights.length);
         if(a.edges[0].length===2||b.edges[0].length===2||a.heights.slice(0,count).some((h,i)=>h!==b.heights[i])||

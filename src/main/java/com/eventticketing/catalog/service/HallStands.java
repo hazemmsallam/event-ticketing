@@ -211,9 +211,7 @@ final class HallStands {
             String subject = (seated ? "Seated" : "Admission") + " section '" + section.getName() + "'";
             StageOutline.validateRing(section.getPoints(), hall.getLayoutWidth(), hall.getLayoutHeight(), subject, 2000);
             Area zone = SectionGeometry.sectionArea(section.getPoints());
-            Area outside = (Area) zone.clone();
-            outside.subtract(footprint);
-            if (hasInteriorBeyondEdge(outside, footprint)) {
+            if (extendsBeyondSurface(zone, footprint)) {
                 throw new BusinessRuleException(subject + " must be inside surface '" + stand.name() + "'.");
             }
             for (var other : zones.entrySet()) {
@@ -249,6 +247,20 @@ final class HallStands {
                 }
             }
         }
+    }
+
+    // Two coincident sloping edges may produce a zero-width remnant in Area.
+    // Apply the tolerance before the subtraction, while the actual ring is intact.
+    static boolean extendsBeyondSurface(Area zone, Area footprint) {
+        var outside = (Area) zone.clone();
+        outside.subtract(footprint);
+        if (outside.isEmpty()) return false;
+        var expanded = (Area) footprint.clone();
+        var edge = new BasicStroke(.002f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+        expanded.add(new Area(edge.createStrokedShape(footprint)));
+        outside = (Area) zone.clone();
+        outside.subtract(expanded);
+        return !outside.isEmpty();
     }
 
     // A divider clipped to a rotated edge can differ by floating-point roundoff.

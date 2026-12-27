@@ -126,7 +126,7 @@ export function studioFromHall(layout){
     }
     const layoutGroups=objects.map(group);
     // A vacant surface contributes geometry even without a single bookable seat.
-    const groups3d=stands.length?splitStands(layoutGroups,stands,standSeats,polygon):layoutGroups;
+    const groups3d=stands.length?splitStands(layoutGroups,stands,standSeats,polygon,viewerData?.hallScene):layoutGroups;
     const screens=layout.layoutObjects.filter(t=>t.objectType==='SCREEN');
     const legacyArena=screens.some(t=>t.label==='BOOTH');
     for(const g of groups3d){
@@ -137,8 +137,13 @@ export function studioFromHall(layout){
     // Adding a stand to a ballroom should not also replace its room style.
     const arena=screens.some(t=>t.label==='STAND')||legacyArena&&groups3d.some(g=>g.tiers?.length);
     const stage=groups3d.find(g=>g.o.kind==='stage');
-    if(arena&&stage)orientRig(stage,W,H);
-    return {W,H,groups:groups3d,layoutGroups,venueStyle:viewerData?.baseStyle??layout.venueStyle,arena,
+    const hallScene=viewerData?.hallScene??layout.sections.find(s=>s.hallScene)?.hallScene;
+    if(stage&&arena)orientRig(stage,W,H);
+    else if(stage&&hallScene){
+        if(stage.points.length>=3&&stage.points.length<64)alignBackdrop(stage);
+        else orientRig(stage,W,H);
+    }
+    return {W,H,hallScene,groups:groups3d,layoutGroups,venueStyle:viewerData?.baseStyle??layout.venueStyle,arena,
         architectureTemplate:layout.architectureTemplate??viewerData?.architectureTemplate,
         rendererKey:layout.rendererKey??viewerData?.rendererKey,
         rendererVersion:layout.rendererVersion??viewerData?.rendererVersion,
@@ -162,7 +167,7 @@ function cameraZones(g,standSeats){
 
 // Build each platform once from the entire physical row, independently of
 // the sales boundaries. Keep ordinary floor chairs, tables and GA in place.
-function splitStands(layoutGroups,stands,standSeats,polygon){
+function splitStands(layoutGroups,stands,standSeats,polygon,scene){
     const physical=[],byId=new Map(),zones=new Map();
     for(const stand of stands){
         const ids=stand.admissionSectionIds??[];
@@ -191,7 +196,7 @@ function splitStands(layoutGroups,stands,standSeats,polygon){
         else if(floor.length||g.tables.length)physical.push({...g,chairs:floor});
     }
     for(const stand of stands){
-        const empty=!stand.seatIds.length,flat=stand.type==='FLAT';
+        const flat=stand.type==='FLAT',empty=!stand.seatIds.length&&!(flat&&stand.hasSeating);
         // Older layouts could include an unused link with no footprint or levels.
         const admission=stand.admissionSectionIds?.map(id=>zones.get('section:'+id));
         if(admission?.some(g=>!g))throw Error('Missing admission section');
@@ -209,13 +214,26 @@ function splitStands(layoutGroups,stands,standSeats,polygon){
         // the shared surface owns geometry, even for a front/back division.
         if(admission?.length)platform.admissionZones=admission;
         let tiering=stand.tiering;
-        if((empty||admission?.length)&&!flat){
+        const builder=stand.key.startsWith('hall-')&&Number.isInteger(stand.steps);
+        if((empty||admission?.length||builder)&&!flat){
             if(!Number.isInteger(stand.steps)||stand.steps<1||stand.steps>30)throw Error('Invalid stand steps');
             const heights={};
             for(let i=1;i<=stand.steps;i++)heights[i]=tiering.heights?.[i]??tiering.base+(i-1)*tiering.rise;
             tiering={...tiering,mode:admission?.length?'TERRACE':tiering.mode,heights};
         }
+        if(builder&&!flat){
+            platform.treadFrame=scene?.treadFrames?.[stand.key];
+            if(!/^hall-balc(?:-\d+)?$/.test(stand.key))
+                platform.entrances=scene?.props?.filter(p=>p.type==='door'||p.type==='exit');
+        }
         layoutSeatingTiers(platform,tiering);
+        if(builder&&/^hall-balc(?:-\d+)?$/.test(stand.key)){
+            // The designer draws a suspended 45 cm slab, not a solid podium.
+            const underside=Math.max(0,tiering.base-24*.45);
+            platform.underside=underside;
+            if(platform.balcony)platform.balcony.underside=underside;
+            for(const tread of platform.curvedTreads??[])tread.underside=underside;
+        }
         for(const chair of platform.chairs){
             const {seat}=byId.get(chair.seatId);
             seat.elevation=chair.elevation;
@@ -224,6 +242,19 @@ function splitStands(layoutGroups,stands,standSeats,polygon){
         physical.push(platform);
     }
     return physical;
+}
+
+// Builder stages start with their back edge. Rebase the local polygon
+// without rotating its world-space footprint, including on diagonal walls.
+function alignBackdrop({o,points,path}){
+    const [a,b]=points,angle=Math.atan2(b.y-a.y,b.x-a.x);
+    const c=Math.cos(angle),s=Math.sin(angle);
+    const u=points.map(p=>p.x*c+p.y*s),v=points.map(p=>p.y*c-p.x*s);
+    const left=Math.min(...u),top=Math.min(...v);
+    o.w=Math.max(...u)-left;o.h=Math.max(...v)-top;
+    const x=left+o.w/2,y=top+o.h/2;
+    o.x=x*c-y*s-o.w/2;o.y=x*s+y*c-o.h/2;o.angle=angle*180/Math.PI;
+    path.forEach((p,i)=>{p.x=u[i]-left;p.y=v[i]-top});
 }
 
 // Align the lighting truss and the Inside camera with the wall behind the

@@ -3,6 +3,8 @@ package com.eventticketing.reservation.dto;
 import com.eventticketing.catalog.dto.SeatMapObject;
 import com.eventticketing.catalog.dto.PointItem;
 import com.eventticketing.catalog.dto.VenuePresentation;
+import com.eventticketing.catalog.dto.ViewerBundle;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.List;
 
@@ -43,6 +45,12 @@ public record EventSeatMapResponse(
         com.eventticketing.catalog.dto.VenueAppearance appearance,
         String rendererKey, Integer rendererVersion, boolean allowViewSwitch
 ) implements VenuePresentation {
+    /** Shared by the price-only and full responses, so fetching can start before seats arrive. */
+    @JsonProperty("viewerBundle")
+    public String viewerBundle() {
+        return ViewerBundle.select(seatMap3d, allowViewSwitch, rendererKey, rendererVersion);
+    }
+
     public EventSeatMapResponse(Long eventId, Long hallId, String hallName, boolean seated,
                                 Integer layoutWidth, Integer layoutHeight, int totalSeats, long availableCount,
                                 long reservedCount, long bookedCount, List<SeatAvailabilityResponse> seats,

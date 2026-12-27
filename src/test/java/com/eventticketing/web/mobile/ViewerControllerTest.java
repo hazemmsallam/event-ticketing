@@ -1,6 +1,7 @@
 package com.eventticketing.web.mobile;
 
 import com.eventticketing.common.exception.GlobalExceptionHandler;
+import com.eventticketing.catalog.dto.ViewerBundle;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,6 +28,7 @@ class ViewerControllerTest {
 
     @Test
     void servesExactBytesFromPrivateDirectoryOnExistingAndroidRoutes() throws Exception {
+        checkAsset("manifest.json", "application/json");
         checkAsset("index.html", "text/html");
         checkAsset("viewer.css", "text/css");
         for (String module : new String[]{"viewer","mobile-core","mobile-roman","mobile-ballroom",
@@ -70,7 +72,32 @@ class ViewerControllerTest {
     }
 
     @Test
+    void sendsOnlyKnownPrebuiltProfilesWithNegotiatedEncoding() throws Exception {
+        var folder = Files.createDirectories(root.resolve("v1/bundles"));
+        Files.writeString(folder.resolve("stadium.bin"), "raw");
+        Files.writeString(folder.resolve("stadium.bin.gz"), "compressed");
+        Files.writeString(folder.resolve("private.bin"), "unlisted");
+        String prefix = "/viewer/v1/bundles/";
+        mvc.perform(get(prefix + "stadium.bin").header("Accept-Encoding","br, gzip"))
+                .andExpect(status().isOk()).andExpect(header().string("Content-Encoding","gzip"))
+                .andExpect(header().string("Cache-Control","no-store"))
+                .andExpect(content().contentType("application/octet-stream"))
+                .andExpect(content().string("compressed"));
+        mvc.perform(get(prefix + "stadium.bin").header("Accept-Encoding","gzip;q=0"))
+                .andExpect(status().isOk()).andExpect(header().doesNotExist("Content-Encoding"))
+                .andExpect(content().string("raw"));
+        for (String file : new String[]{"private.bin","stadium.bin.gz","roman.bin","manifest.json"})
+            mvc.perform(get(prefix + file)).andExpect(status().isNotFound());
+        org.junit.jupiter.api.Assertions.assertEquals("plan",ViewerBundle.select(false,false,"stadium",1));
+        org.junit.jupiter.api.Assertions.assertEquals("stadium",ViewerBundle.select(false,true,"stadium",1));
+        org.junit.jupiter.api.Assertions.assertEquals("roman",ViewerBundle.select(true,false,"roman",1));
+        org.junit.jupiter.api.Assertions.assertNull(ViewerBundle.select(true,false,"future",1));
+    }
+
+    @Test
     void readsUpdatesWithoutRestartAndRefusesEmptyOrOversizedContent() throws Exception {
+        Files.write(root.resolve("v1/manifest.json"), new byte[65537]);
+        mvc.perform(get("/viewer/v1/manifest.json")).andExpect(status().isServiceUnavailable());
         Path file = root.resolve("v1/viewer.js");
         Files.createFile(file);
         mvc.perform(get("/viewer/v1/viewer.js")).andExpect(status().isServiceUnavailable());
