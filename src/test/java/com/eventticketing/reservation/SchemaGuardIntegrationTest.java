@@ -6,9 +6,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
+import com.eventticketing.support.TestDatabase;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -23,11 +22,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * and code path still looked correct. This test fails loudly if that ever happens again.
  */
 @SpringBootTest
-@Testcontainers(disabledWithoutDocker = true)
 class SchemaGuardIntegrationTest {
 
-    @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.0");
+    @RegisterExtension
+    static final TestDatabase MYSQL = new TestDatabase();
 
     @DynamicPropertySource
     static void datasource(DynamicPropertyRegistry registry) {

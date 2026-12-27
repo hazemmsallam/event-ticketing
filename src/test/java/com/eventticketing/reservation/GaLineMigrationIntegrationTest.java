@@ -2,9 +2,8 @@ package com.eventticketing.reservation;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
+import com.eventticketing.support.TestDatabase;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -18,11 +17,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * already ran V14 hold real GA orders in the old columns; this proves they survive the move and
  * that hall and event capacity are recomputed as seats plus GA capacity.
  */
-@Testcontainers(disabledWithoutDocker = true)
 class GaLineMigrationIntegrationTest {
 
-    @Container
-    static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.0");
+    @RegisterExtension
+    static final TestDatabase MYSQL = new TestDatabase();
 
     @Test
     void existingGaOrdersMoveToLinesAndCapacityIsDerived() throws Exception {
@@ -54,6 +52,19 @@ class GaLineMigrationIntegrationTest {
                            (2, NOW(6), NOW(6), 1, 'c2', 'CONFIRMED', 1, 20.00, NOW(6), NULL, 0, NULL, NULL, NULL)""");
         }
 
+        flyway("15").migrate();
+        try (Connection db = connect(); Statement sql = db.createStatement()) {
+            assertThat(scalar(sql, "SELECT max_capacity FROM event WHERE id = 1")).isEqualTo(52);
+        }
+        // V48 rejects unplaced seats. Resolve this legacy layout's implicit floor
+        // from each seat's existing section before requiring explicit membership.
+        flyway("47").migrate();
+        try (Connection db = connect(); Statement sql = db.createStatement()) {
+            assertThat(sql.executeUpdate("""
+                    UPDATE seat c JOIN section s ON s.id=c.section_id AND s.layout_id=c.layout_id
+                    JOIN layout_surface f ON f.id=s.surface_id AND f.layout_id=c.layout_id
+                    SET c.surface_id=f.id WHERE c.surface_id IS NULL AND f.surface_key='@floor'""")).isEqualTo(2);
+        }
         flyway(null).migrate();
 
         try (Connection db = connect(); Statement sql = db.createStatement()) {
@@ -68,8 +79,13 @@ class GaLineMigrationIntegrationTest {
             assertThat(line.getBigDecimal("unit_price")).isEqualByComparingTo("7.50");
             assertThat(line.next()).as("the seat-only order has no GA line").isFalse();
 
-            assertThat(scalar(sql, "SELECT capacity FROM hall WHERE id = 1")).isEqualTo(52);
-            assertThat(scalar(sql, "SELECT max_capacity FROM event WHERE id = 1")).isEqualTo(52);
+            assertThat(scalar(sql, "SELECT capacity FROM hall_layout WHERE id = 1")).isEqualTo(52);
+            assertThat(scalar(sql, "SELECT l.capacity FROM event e JOIN hall_layout l ON e.layout_id = l.id WHERE e.id = 1"))
+                    .isEqualTo(52);
+            assertThat(scalar(sql, """
+                    SELECT COUNT(*) FROM information_schema.columns
+                    WHERE table_schema = DATABASE() AND table_name = 'event' AND column_name = 'max_capacity'"""))
+                    .isZero();
             assertThat(scalar(sql, """
                     SELECT COUNT(*) FROM information_schema.columns
                     WHERE table_schema = DATABASE() AND table_name = 'booking'
