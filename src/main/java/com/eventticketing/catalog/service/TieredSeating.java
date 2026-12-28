@@ -35,6 +35,17 @@ final class TieredSeating {
 
     static void validate(SectionBookingMode booking, SectionTiering options) {
         if (options == null) return;
+        if (options.structure() != null) {
+            if (!"SOLID".equals(options.structure()) && !"SUSPENDED".equals(options.structure())) {
+                throw new BusinessRuleException("Choose SOLID or SUSPENDED for the surface.");
+            }
+            // A suspended slab has a 45 cm fascia at 24 layout units per metre.
+            if ("SUSPENDED".equals(options.structure()) && (options.base() == null || options.base() < 12
+                    || options.heights() != null && options.heights().values().stream()
+                        .anyMatch(height -> height == null || height < options.base()))) {
+                throw new BusinessRuleException("Raise the suspended surface above its 45 cm slab.");
+            }
+        }
         if (isTerrace(options)) {
             validateTerrace(booking, options);
             return;

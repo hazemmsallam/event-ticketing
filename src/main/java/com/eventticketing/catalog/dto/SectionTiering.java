@@ -18,8 +18,14 @@ public record SectionTiering(
         @JsonDeserialize(using = WholeNumber.class) Integer angle,
         @JsonDeserialize(using = WholeNumber.class) Integer rise,
         @JsonDeserialize(using = WholeNumber.class) Integer base,
-        @JsonDeserialize(contentUsing = WholeNumber.class) Map<String, Integer> heights
+        @JsonDeserialize(contentUsing = WholeNumber.class) Map<String, Integer> heights,
+        String structure
 ) {
+    public SectionTiering(String mode, String setting, Integer angle, Integer rise, Integer base,
+                          Map<String, Integer> heights) {
+        this(mode, setting, angle, rise, base, heights, null);
+    }
+
     public SectionTiering {
         if ("TIERED".equals(mode) && setting == null) setting = "INDOOR";
     }

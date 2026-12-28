@@ -86,7 +86,7 @@ export function paintSeatBatch(mesh,seatState,chairs,frameTone,upholstery){
 
 // Allow a seated eye and a standing visitor above the highest bank of chairs.
 function roomHeight(groups,minimum){
-    for(const group of groups)if(group.tiers?.length){
+    for(const group of groups)if(group.tiers?.length||group.floorHeight){
         if(group.balcony||!group.chairs.length)minimum=Math.max(minimum,tierTop(group)+88);
         for(const c of group.chairs)minimum=Math.max(minimum,(c.elevation||0)+Math.max(70,c.w*2.25)+8);
     }
@@ -94,6 +94,8 @@ function roomHeight(groups,minimum){
 }
 function floorHeight(groups,x,z){
     let level=0;
+    for(const g of groups)if(g.o.surfaceType==='FLAT'&&g.floorHeight>level&&insideZone(g.points,{x,y:z}))
+        level=g.floorHeight;
     for(const {tiers=[]} of groups)for(const t of tiers){
         if(t.height<=level)continue;
         if(t.outline){
@@ -106,7 +108,7 @@ function floorHeight(groups,x,z){
     }
     return level;
 }
-const tierTop=g=>Math.max(0,...(g.tiers?.map(t=>t.height)??g.chairs.map(c=>c.elevation||0)));
+const tierTop=g=>Math.max(g.floorHeight??0,...(g.tiers?.map(t=>t.height)??g.chairs.map(c=>c.elevation||0)));
 
 // A single editor unit has the same length on both axes, even for a long hall.
 // Procedural ballroom finishes. All maps are generated locally and owned by this scene.
@@ -266,10 +268,10 @@ export function sectionAt(groups,p){
 
 // Reuse the rendered tabletop geometry without adding a draw call. The upper face
 // just clears the linen and the rim; a closer chair or stage still blocks the hit.
-export function tableTarget(geometry,material,tableId,x,z,width,depth,angle){
+export function tableTarget(geometry,material,tableId,x,z,width,depth,angle,base=0){
     const mesh=new T.Mesh(geometry,material);
     mesh.userData.tableId=tableId;
-    mesh.position.set(x,10,z);
+    mesh.position.set(x,base+10,z);
     mesh.scale.set(width+1,18.5,depth+1);
     mesh.rotation.y=angle;
     mesh.updateMatrixWorld();
@@ -893,14 +895,14 @@ export function openVenue(host,layout,events,plan,modules){
                 add(bud,0xffdb91,u,y+r*.24,v,r*.28,r*.14,r*.28);
             }
         }
-        function tableDecor(x,z,w,d,a,round){
+        function tableDecor(x,z,w,d,a,round,base){
             const r=Math.min(6,Math.min(w,d)*.105);
             const long=Math.max(w,d),short=Math.min(w,d);
             const angle=a+(d>w?half:0),c=Math.cos(angle),s=Math.sin(angle);
             const n=round?1:Math.max(1,Math.min(18,Math.floor(long/short)));
             for(let i=0;i<n;i++){
                 const u=((i+.5)/n-.5)*long;
-                bouquet(x+c*u,z-s*u,19.2,r);
+                bouquet(x+c*u,z-s*u,base+19.2,r);
             }
             const places=round?Math.max(4,Math.min(12,Math.floor(w/10))):Math.max(2,Math.min(48,Math.round(2*long/short)));
             for(let i=0;i<places;i++)for(const side of round?[1]:[-1,1]){
@@ -908,22 +910,22 @@ export function openVenue(host,layout,events,plan,modules){
                 const u=round?Math.cos(theta)*w*.29:((i+.78)/places-.5)*long;
                 const v=round?Math.sin(theta)*d*.29:side*short*.165;
                 const px=x+c*u+s*v,pz=z-s*u+c*v;
-                add(cylinder,gold,px,19.4,pz,r*.48,.28,r*.48);
-                add(cylinder,crystal,px,19.5+r*.27,pz,r*.12,r*.55,r*.12);
-                add(oval,crystal,px,19.5+r*.72,pz,r*.6,r*.75,r*.6);
+                add(cylinder,gold,px,base+19.4,pz,r*.48,.28,r*.48);
+                add(cylinder,crystal,px,base+19.5+r*.27,pz,r*.12,r*.55,r*.12);
+                add(oval,crystal,px,base+19.5+r*.72,pz,r*.6,r*.75,r*.6);
             }
         }
         let cloth;
         const surfaces=new Map();
-        function dressTable(x,z,w,d,a,round){
+        function dressTable(x,z,w,d,a,round,base){
             if(round){
                 // A radial setting keeps dishes inside the circular edge.
                 const count=Math.max(4,Math.min(12,Math.floor(w/10)));
                 for(let i=0;i<count;i++){
                     const theta=i*2*Math.PI/count+a,px=x+w*.35*Math.cos(theta),pz=z+w*.35*Math.sin(theta);
                     const diameter=Math.min(w*.2,w*1.8/count);
-                    add(cylinder,gold,px,19.25,pz,diameter,.45,diameter);
-                    add(cylinder,0xfffaf0,px,19.65,pz,diameter*.9,.45,diameter*.9);
+                    add(cylinder,gold,px,base+19.25,pz,diameter,.45,diameter);
+                    add(cylinder,0xfffaf0,px,base+19.65,pz,diameter*.9,.45,diameter*.9);
                 }
                 return;
             }
@@ -945,7 +947,7 @@ export function openVenue(host,layout,events,plan,modules){
                 for(let i=0;i<uv.count;i++)uv.setX(i,uv.getX(i)*repeats);
                 surfaces.set(repeats,surface);
             }
-            return add(surfaces.get(repeats),cloth,x,19.08,z,tile*repeats,1,tile,a+(d>w?half:0));
+            return add(surfaces.get(repeats),cloth,x,base+19.08,z,tile*repeats,1,tile,a+(d>w?half:0));
         }
         hall=auditorium?auditoriumShell({scene,keep,walls,box,plane,cylinder,add,material,W,H,ceiling,groups,appearance,renderer}):null;
         if(hall){
@@ -1244,8 +1246,9 @@ export function openVenue(host,layout,events,plan,modules){
                 color:isLounge?0xe9dcd2:o.color,roughness:.58,metalness:.07
             }));
             const mesh=new T.Mesh(tile,surface);
-            mesh.position.y=.5;mesh.receiveShadow=true;scene.add(mesh);
-            const edge=keep(new T.BufferGeometry().setFromPoints(points.map(v=>toWorld(v,1))));
+            const level=section.floorHeight??0;
+            mesh.position.y=level+.5;mesh.receiveShadow=true;scene.add(mesh);
+            const edge=keep(new T.BufferGeometry().setFromPoints(points.map(v=>toWorld(v,level+1))));
             scene.add(new T.LineLoop(edge,strip));
             if(o.surfaceUse==='EMPTY')return;
             // Choose a point inside the polygon, even for a notched floor.
@@ -1258,6 +1261,17 @@ export function openVenue(host,layout,events,plan,modules){
             sign.userData.section=section;
         }
         for(const group of groups){
+            if(group.o.surfaceType==='FLAT'&&group.floorHeight){
+                const shape=new T.Shape(group.points.map(p=>new T.Vector2(p.x,-p.y)));
+                const bottom=group.underside??0;
+                const geo=keep(new T.ExtrudeGeometry(shape,{depth:group.floorHeight-bottom,bevelEnabled:false}));
+                geo.rotateX(-half);
+                const mesh=new T.Mesh(geo,riser);
+                mesh.position.y=bottom;
+                mesh.receiveShadow=true;
+                scene.add(mesh);
+                blockers.push(mesh);
+            }
             if(group.tiers?.length)drawTiers(group);
             else if(group.o.surfaceUse==='EMPTY'&&group.o.surfaceType==='FLAT')zone(group);
         }
@@ -1312,18 +1326,19 @@ export function openVenue(host,layout,events,plan,modules){
         for(const {p,t,angle:a,color,depth,chairShape} of furniture){
             const {x,y:z}=p,w=t.renderWidth??t.w;
             if(t.shape){
+                const base=t.elevation||0;
                 const geo=t.shape==='CIRCLE'?cylinder:box;
-                add(plane,contact,x,.4,z,w*1.82,1,depth*1.82,a);
-                add(geo,gold,x,2,z,w+1,1.5,depth+1,a);
-                const skirt=add(geo,0xf8e6cb,x,10,z,w,15,depth,a);
-                const rim=add(geo,0xe8c797,x,18,z,w+1,2,depth+1,a);
-                const linenTop=dressTable(x,z,w,depth,a,t.shape==='CIRCLE');
-                tableDecor(x,z,w,depth,a,t.shape==='CIRCLE');
-                const sign=label(t.display,x,36,z,Math.min(31,w*.56),w*45);
+                add(plane,contact,x,base+.4,z,w*1.82,1,depth*1.82,a);
+                add(geo,gold,x,base+2,z,w+1,1.5,depth+1,a);
+                const skirt=add(geo,0xf8e6cb,x,base+10,z,w,15,depth,a);
+                const rim=add(geo,0xe8c797,x,base+18,z,w+1,2,depth+1,a);
+                const linenTop=dressTable(x,z,w,depth,a,t.shape==='CIRCLE',base);
+                tableDecor(x,z,w,depth,a,t.shape==='CIRCLE',base);
+                const sign=label(t.display,x,base+36,z,Math.min(31,w*.56),w*45);
                 if(t.tableId!=null){
                     sign.userData.tableId=skirt.tableId=rim.tableId=t.tableId;
                     if(linenTop)linenTop.tableId=t.tableId;
-                    blockers.push(tableTarget(geo,material(0xe8c797),t.tableId,x,z,w,depth,a));
+                    blockers.push(tableTarget(geo,material(0xe8c797),t.tableId,x,z,w,depth,a,base));
                 }
             }else{
                 const base=t.elevation||0;

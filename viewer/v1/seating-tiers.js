@@ -556,7 +556,7 @@ export function admissionPanels(T,group,zones,keep,theatre=false){
         const outline=points.map(p=>new T.Vector2(p.x,p.y));
         for(const ids of T.ShapeUtils.triangulateShape(outline,[])){
             const triangle=ids.map(i=>points[i]);
-            if(!cells.length){paint(triangle,0);continue;}
+            if(!cells.length){paint(triangle,group.floorHeight??0);continue;}
             const box=bounds(triangle);
             for(const cell of cells){
                 if(cell.left>=box.right||cell.right<=box.left||cell.front>=box.back||cell.back<=box.front)continue;

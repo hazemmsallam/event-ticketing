@@ -169,7 +169,11 @@ function cameraZones(g,standSeats){
 // the sales boundaries. Keep ordinary floor chairs, tables and GA in place.
 function splitStands(layoutGroups,stands,standSeats,polygon,scene){
     const physical=[],byId=new Map(),zones=new Map();
+    const floors=new Map();
     for(const stand of stands){
+        if(stand.type==='FLAT'&&stand.tiering?.base>0){
+            for(const id of stand.flatSectionIds??[])floors.set('section:'+id,stand.tiering.base);
+        }
         const ids=stand.admissionSectionIds??[];
         if(!Array.isArray(ids))
             throw Error('Invalid admission stand membership');
@@ -181,6 +185,11 @@ function splitStands(layoutGroups,stands,standSeats,polygon,scene){
     }
     for(const g of layoutGroups){
         const key=g.o.source?.clientKey;
+        const base=floors.get(key);
+        if(base){
+            g.floorHeight=base;
+            for(const item of [...g.chairs,...g.tables])item.elevation=base;
+        }
         if(zones.has(key)){
             if(zones.get(key)||g.chairs.length||g.tables.length||!(g.o.source.points?.length>=3))
                 throw Error('Invalid admission section geometry');
@@ -215,6 +224,10 @@ function splitStands(layoutGroups,stands,standSeats,polygon,scene){
         if(admission?.length)platform.admissionZones=admission;
         let tiering=stand.tiering;
         const builder=stand.key.startsWith('hall-')&&Number.isInteger(stand.steps);
+        // Only layouts predating the structure switch infer suspension from a key.
+        const suspended=tiering.structure==null?builder&&/^hall-balc(?:-\d+)?$/.test(stand.key)
+            :tiering.structure==='SUSPENDED';
+        if(flat&&tiering.base>0)platform.floorHeight=tiering.base;
         if((empty||admission?.length||builder)&&!flat){
             if(!Number.isInteger(stand.steps)||stand.steps<1||stand.steps>30)throw Error('Invalid stand steps');
             const heights={};
@@ -223,11 +236,11 @@ function splitStands(layoutGroups,stands,standSeats,polygon,scene){
         }
         if(builder&&!flat){
             platform.treadFrame=scene?.treadFrames?.[stand.key];
-            if(!/^hall-balc(?:-\d+)?$/.test(stand.key))
+            if(!suspended)
                 platform.entrances=scene?.props?.filter(p=>p.type==='door'||p.type==='exit');
         }
         layoutSeatingTiers(platform,tiering);
-        if(builder&&/^hall-balc(?:-\d+)?$/.test(stand.key)){
+        if(suspended){
             // The designer draws a suspended 45 cm slab, not a solid podium.
             const underside=Math.max(0,tiering.base-24*.45);
             platform.underside=underside;

@@ -50,7 +50,8 @@ public sealed interface SeatMapObject permits LayoutObjectResponse, SeatMapObjec
                 admission.values().forEach(ids -> ids.sort(Long::compareTo));
                 // Builder treads are anchored to the physical surface, even for one GA
                 // section. Other single-zone layouts can reuse the admission outline.
-                stands = hall.getStands().stream().filter(s -> hall.getHallDesign() != null && s.key().startsWith("hall-")
+                stands = hall.getStands().stream().filter(s -> s.tiering().structure() != null
+                        || hall.getHallDesign() != null && s.key().startsWith("hall-")
                         || admission.getOrDefault(s.key(), List.of()).size() != 1
                         || hall.getSections().stream().anyMatch(zone -> zone.additionalSurfaceKeys().contains(s.key()) || s.key().equals(zone.surfaceKey())
                                 && !s.points().equals(zone.getPoints())))
@@ -58,7 +59,11 @@ public sealed interface SeatMapObject permits LayoutObjectResponse, SeatMapObjec
                                 members.getOrDefault(s.key(), List.of()), s.type(), s.steps(),
                                 admission.getOrDefault(s.key(), List.of()),
                                 s.type() == SurfaceType.FLAT && hall.getSections().stream().anyMatch(section ->
-                                        s.key().equals(section.surfaceKey()) && section.getBookingMode() == SectionBookingMode.SEATED))).toList();
+                                        s.key().equals(section.surfaceKey()) && section.getBookingMode() == SectionBookingMode.SEATED),
+                                s.type() == SurfaceType.FLAT && s.tiering().base() != null && s.tiering().base() > 0
+                                        ? hall.getSections().stream().filter(section -> s.key().equals(section.surfaceKey()))
+                                            .map(section -> section.getId()).sorted().toList()
+                                        : List.of())).toList();
             }
             if (!"STANDARD".equals(hall.getArchitectureTemplate()) || !hall.getTables().isEmpty()
                     || !settings.isEmpty() || appearance != null || !stands.isEmpty()) {
@@ -79,7 +84,8 @@ public sealed interface SeatMapObject permits LayoutObjectResponse, SeatMapObjec
     record StandView(String key, String name, List<PointItem> points, SectionTiering tiering, List<Long> seatIds,
                      SurfaceType type, Integer steps,
                      @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Long> admissionSectionIds,
-                     @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean hasSeating) {}
+                     @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean hasSeating,
+                     @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Long> flatSectionIds) {}
 
     record TierData(Map<String, SectionTiering> sections,
                     @JsonInclude(JsonInclude.Include.NON_NULL) VenueAppearance appearance,

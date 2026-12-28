@@ -3,6 +3,26 @@ import assert from 'node:assert/strict';
 import {studioFromHall} from '../../../viewer/v1/studio-link.js';
 import {builderEdges,layoutSeatingTiers} from '../../../viewer/v1/seating-tiers.js';
 
+test('flat suspended decks lift chairs and tables by section, not by surface name',()=>{
+    const points=[{x:0,y:0},{x:200,y:0},{x:200,y:120},{x:0,y:120}];
+    const stand={key:'hall-s8',type:'FLAT',steps:0,points,seatIds:[],flatSectionIds:[6],
+        hasSeating:true,tiering:{mode:'FLAT',base:96,structure:'SUSPENDED'}};
+    const sectionKey='section:6';
+    const data={layoutWidth:400,layoutHeight:400,sections:[{clientKey:sectionKey,name:'Dining',points}],
+        seats:[{seatId:1,sectionKey,layoutX:80,layoutY:60,layoutWidth:10,layoutHeight:10,rotationDegrees:0}],
+        layoutObjects:[{objectType:'SEATING_TIERS',viewerData:{stands:[stand]}},
+            {objectType:'TABLE',id:4,label:'T',shape:'CIRCLE',layoutX:35,layoutY:35,layoutWidth:32,layoutDepth:32}]};
+    const {groups,layoutGroups}=studioFromHall(data);
+    assert.equal(groups.find(g=>g.o.standKey).underside,96-24*.45);
+    assert.equal(layoutGroups[0].chairs[0].elevation,96);
+    assert.equal(layoutGroups[0].tables[0].elevation,96);
+    stand.key='hall-balc-1';
+    stand.tiering.structure='SOLID';
+    assert.equal(studioFromHall(data).groups.find(g=>g.o.standKey).underside??0,0);
+    delete stand.tiering.structure;
+    assert.equal(studioFromHall(data).groups.find(g=>g.o.standKey).underside,96-24*.45);
+});
+
 // Same 4 cm margin on each side and 65 cm sampling as the builder's boundary().
 function ring(unit,turn){
     const inner=7.5*unit,pitch=.95*unit,rows=6;

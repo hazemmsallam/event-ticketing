@@ -22,6 +22,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TieredSeatingTest {
+    @Test
+    void raisedFloorsAndStandsCarryAnExplicitStructureWithoutChangingLegacyProfiles() throws Exception {
+        for (String mode : new String[]{"FLAT","TIERED"}) {
+            var profile = new SectionTiering(mode, "INDOOR", 0, 9, 96, null, "SUSPENDED");
+            TieredSeating.validate(SEATED, profile);
+            assertThat(json.readValue(json.writeValueAsBytes(profile), SectionTiering.class)).isEqualTo(profile);
+        }
+        assertThat(json.writeValueAsString(stand)).doesNotContain("structure");
+        for (String type : new String[]{"SUSPENDED","unknown"}) {
+            assertThatThrownBy(() -> TieredSeating.validate(SEATED,
+                    new SectionTiering("FLAT", null, null, null, 0, null, type)))
+                    .isInstanceOf(BusinessRuleException.class);
+        }
+    }
+
     private final ObjectMapper json = new ObjectMapper();
     private final SectionTiering stand = new SectionTiering("TIERED", "OUTDOOR", -180, 7, 4, Map.of("2", 18));
 

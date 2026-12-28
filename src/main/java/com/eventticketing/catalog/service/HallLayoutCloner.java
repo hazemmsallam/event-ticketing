@@ -109,7 +109,8 @@ final class HallLayoutCloner {
 
     private static SectionTiering copyTiering(SectionTiering tiering) {
         return tiering == null ? null : new SectionTiering(tiering.mode(), tiering.setting(), tiering.angle(),
-                tiering.rise(), tiering.base(), tiering.heights() == null ? null : new LinkedHashMap<>(tiering.heights()));
+                tiering.rise(), tiering.base(), tiering.heights() == null ? null : new LinkedHashMap<>(tiering.heights()),
+                tiering.structure());
     }
 
     private static void copyGeometry(LayoutElement source, LayoutElement copy) {
