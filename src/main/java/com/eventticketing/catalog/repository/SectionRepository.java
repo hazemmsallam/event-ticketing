@@ -11,7 +11,7 @@ import java.util.Optional;
 
 public interface SectionRepository extends JpaRepository<Section, Long> {
 
-    List<Section> findByHallIdOrderByIdAsc(Long hallId);
+    List<Section> findByLayoutIdOrderByIdAsc(Long hallId);
 
     /**
      * Locks a single section for the duration of a general-admission capacity check. Capacity is a

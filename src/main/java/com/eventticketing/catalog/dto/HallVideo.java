@@ -1,6 +1,6 @@
 package com.eventticketing.catalog.dto;
 
-import com.eventticketing.catalog.domain.Hall.VideoRef;
+import com.eventticketing.catalog.domain.HallLayout.VideoRef;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 @JsonInclude(JsonInclude.Include.NON_NULL)

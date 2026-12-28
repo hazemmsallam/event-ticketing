@@ -27,16 +27,16 @@ public class PaymentService {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
 
-    private final ReservationService reservationService;
+    private final PaymentOperations transactions;
     private final PaymentGateway paymentGateway;
 
-    public PaymentService(ReservationService reservationService, PaymentGateway paymentGateway) {
-        this.reservationService = reservationService;
+    public PaymentService(PaymentOperations transactions, PaymentGateway paymentGateway) {
+        this.transactions = transactions;
         this.paymentGateway = paymentGateway;
     }
 
     public PaymentResponse pay(Long bookingId, String customerRef) {
-        PaymentContext ctx = reservationService.beginPayment(bookingId, customerRef);
+        PaymentContext ctx = transactions.beginPayment(bookingId, customerRef);
 
         PaymentResult result;
         try {
@@ -53,16 +53,16 @@ public class PaymentService {
         // rolls back when the hold has lapsed, and a reference written inside it would be lost
         // exactly in the case where reconciliation needs it to issue a refund.
         if (result.success()) {
-            reservationService.recordChargeIssued(ctx.paymentId(), result.reference());
+            transactions.recordChargeIssued(ctx.paymentId(), result.reference());
         }
 
         try {
-            return reservationService.applyPaymentResult(ctx.paymentId(), result);
+            return transactions.applyPaymentResult(ctx.paymentId(), result);
         } catch (BusinessRuleException unavailable) {
             // The confirmation transaction has rolled back. Recheck eligibility under the
             // event lock and commit REFUND_PENDING before contacting the provider.
             if (!result.success()) throw unavailable;
-            var decision = reservationService.reconcile(ctx.paymentId(), Optional.of(result));
+            var decision = transactions.reconcile(ctx.paymentId(), Optional.of(result));
             if (!decision.refundNeeded()) throw unavailable;
             refund(ctx.paymentId(), decision.reference());
             throw new BusinessRuleException("The booking is no longer available. Your payment was refunded.");
@@ -75,12 +75,12 @@ public class PaymentService {
                 throw new IllegalStateException("Missing charge reference");
             }
             paymentGateway.refund(reference);
-            reservationService.markRefunded(paymentId, reference);
+            transactions.markRefunded(paymentId, reference);
         } catch (RuntimeException ex) {
             // A timeout can mean the provider already processed the refund. Preserve the
             // claim for investigation and avoid issuing a second refund in this request.
             log.error("Refund could not be confirmed for payment {} ({})", paymentId, ex.getClass().getSimpleName());
-            reservationService.recordReconcileFailure(paymentId, "Refund could not be confirmed.");
+            transactions.recordReconcileFailure(paymentId, "Refund could not be confirmed.");
             throw new BusinessRuleException(
                     "The booking is unavailable and the refund is unconfirmed. Contact support with your booking number.");
         }

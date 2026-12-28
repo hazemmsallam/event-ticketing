@@ -3,7 +3,7 @@ package com.eventticketing.catalog.service;
 import com.eventticketing.catalog.domain.Event;
 import com.eventticketing.catalog.domain.EventStatus;
 import com.eventticketing.catalog.domain.EventTableOverride;
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.HallType;
 import com.eventticketing.catalog.domain.LayoutObjectType;
 import com.eventticketing.catalog.domain.Section;
@@ -25,7 +25,7 @@ import com.eventticketing.catalog.dto.UpdateHallRequest;
 import com.eventticketing.catalog.dto.UpdateSeatLayoutRequest;
 import com.eventticketing.catalog.repository.EventPricingRepository;
 import com.eventticketing.catalog.repository.EventRepository;
-import com.eventticketing.catalog.repository.HallRepository;
+import com.eventticketing.catalog.repository.HallLayoutRepository;
 import com.eventticketing.common.exception.BusinessRuleException;
 import com.eventticketing.reservation.repository.BookingRepository;
 import com.eventticketing.reservation.repository.BookingSeatRepository;
@@ -55,16 +55,16 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class HallServiceTest {
-    private final HallRepository halls = proxy(HallRepository.class);
+    private final HallLayoutRepository halls = proxy(HallLayoutRepository.class);
     private final EntityManager entityManager = proxy(EntityManager.class);
     private final BookingSeatRepository bookedSeats = proxy(BookingSeatRepository.class);
     private final BookingRepository bookings = proxy(BookingRepository.class);
     private final SeatTicketStockRepository stock = proxy(SeatTicketStockRepository.class);
     private final EventRepository events = proxy(EventRepository.class);
     private final Clock clock = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC);
-    private final HallService service = new HallService(halls, bookedSeats, bookings,
-            proxy(EventPricingRepository.class), stock, events, clock,
-            new com.eventticketing.reservation.config.ReservationProperties(null, 10, null));
+    private final HallService service = new HallService(halls, proxy(EventPricingRepository.class), events,
+            new com.eventticketing.reservation.service.LayoutSalesAdapter(bookings, bookedSeats, stock,
+                    new com.eventticketing.reservation.config.ReservationProperties(null, 10, null)), clock);
 
     private static <T> T proxy(Class<T> type) {
         return mock(type, withSettings().mockMaker(MockMakers.PROXY));
@@ -83,8 +83,8 @@ class HallServiceTest {
             if (!code.equals("STANDARD")) template.getHallTypes().add(HallType.AMPHITHEATER);
             when(halls.lockTemplate(code)).thenReturn(Optional.of(template));
         }
-        when(halls.save(any(Hall.class))).thenAnswer(call -> {
-            Hall hall = call.getArgument(0);
+        when(halls.save(any(HallLayout.class))).thenAnswer(call -> {
+            HallLayout hall = call.getArgument(0);
             hall.setId(1L);
             for (int i = 0; i < hall.getSections().size(); i++) hall.getSections().get(i).setId(10L + i);
             for (int i = 0; i < hall.getSeats().size(); i++) hall.getSeats().get(i).setId(20L + i);
@@ -100,8 +100,8 @@ class HallServiceTest {
                 HallType.AMPHITHEATER));
         assertThat(original.hallType()).isEqualTo(HallType.AMPHITHEATER);
         assertThat(original.architectureTemplate()).isEqualTo("CUSTOM");
-        Hall root = halls.findById(original.id()).orElseThrow();
-        Hall extra = new Hall();
+        HallLayout root = halls.findById(original.id()).orElseThrow();
+        HallLayout extra = new HallLayout();
         extra.setId(2L);
         extra.setVenue(root.venue());
         root.setDefaultLayout(extra);
@@ -188,7 +188,7 @@ class HallServiceTest {
     @Test
     void seatResponsesFollowTheLinkedSectionEvenWithAStaleLayoutName() {
         var grid = service.create(new CreateHallRequest("Theatre", null, true, 1, 1, null, null));
-        Hall hall = halls.findById(grid.id()).orElseThrow();
+        HallLayout hall = halls.findById(grid.id()).orElseThrow();
         var section = hall.getSections().getFirst();
         section.setName("Balcony");
         var saved = service.updateLayout(grid.id(), new UpdateSeatLayoutRequest(800, 600,
@@ -203,7 +203,7 @@ class HallServiceTest {
     @Test
     void unassignedDraftSeatCannotBeSavedAndAssignmentClearsDraftName() {
         var grid = service.create(new CreateHallRequest("Theatre", null, true, 1, 1, null, null));
-        Hall hall = halls.findById(grid.id()).orElseThrow();
+        HallLayout hall = halls.findById(grid.id()).orElseThrow();
         var seat = hall.getSeats().getFirst();
         seat.setSection(null);
         var draft = new SeatEditItem(20L, "A1", "A", 1, 1, 100, 100, 0, 12, 10, "  East  ");
@@ -573,13 +573,13 @@ class HallServiceTest {
         live.setId(17L);
         live.setName("Concert");
         live.setStatus(EventStatus.PUBLISHED);
-        live.setHall(hall);
+        live.setLayout(hall);
         for (var section : hall.getSections()) {
             if (priced || section.getId() == 10L) {
                 live.addPricing(new com.eventticketing.catalog.domain.EventPricing(section, java.math.BigDecimal.TEN));
             }
         }
-        when(events.findByHallForUpdate(1L)).thenReturn(List.of(live));
+        when(events.findByLayoutForUpdate(1L)).thenReturn(List.of(live));
         var change = splitStand(standSeat(1, false, "rear", 110), List.of(REAR));
         if (priced) assertThat(service.updateSeats(1L, change).seats()).hasSize(3);
         else assertThatThrownBy(() -> service.updateSeats(1L, change))
@@ -735,7 +735,7 @@ class HallServiceTest {
         published.setStatus(EventStatus.PUBLISHED);
         published.addPricing(new com.eventticketing.catalog.domain.EventPricing(
                 service.getEntity(1L).getSections().getFirst(), java.math.BigDecimal.TEN));
-        when(events.findByHallForUpdate(1L)).thenReturn(List.of(published));
+        when(events.findByLayoutForUpdate(1L)).thenReturn(List.of(published));
         var legacy = new LayoutObjectItem(75L, LayoutObjectType.TABLE, TableShape.RECTANGLE, "A",
                 135, 50, 0, 0, 70, 40, 30);
         var result = service.updateSeats(1L, new UpdateHallSeatsRequest(800, 600,
@@ -757,7 +757,7 @@ class HallServiceTest {
         service.getEntity(1L).getTables().getFirst().setId(75L);
         Event draft = new Event();
         draft.getTableOverrides().add(new EventTableOverride(75L, "WHOLE_TABLE", "PER_TABLE", null));
-        when(events.findByHallForUpdate(1L)).thenReturn(List.of(draft));
+        when(events.findByLayoutForUpdate(1L)).thenReturn(List.of(draft));
         when(halls.countTables(1L)).thenReturn(1L);
         assertThatThrownBy(() -> service.updateSeats(1L,
                 new UpdateHallSeatsRequest(800, 600, List.of(), List.of(), List.of(tableZone()))))
@@ -787,7 +787,7 @@ class HallServiceTest {
         Event second = new Event();
         second.setStatus(EventStatus.PUBLISHED);
         second.setId(43L);
-        when(events.findByHallForUpdate(1L)).thenReturn(List.of(first, second));
+        when(events.findByLayoutForUpdate(1L)).thenReturn(List.of(first, second));
         when(bookedSeats.occupiedSeatIds(List.of(42L, 43L), clock.instant())).thenReturn(Set.of(21L));
         assertThatThrownBy(() -> service.updateSeats(1L, configureDrawing("PER_SEAT")))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("on hold");
@@ -814,7 +814,7 @@ class HallServiceTest {
         event.setExternalSeatTickets(true);
         event.addPricing(new com.eventticketing.catalog.domain.EventPricing(
                 hall.getSections().getFirst(), java.math.BigDecimal.TEN));
-        when(events.findByHallForUpdate(1L)).thenReturn(List.of(event));
+        when(events.findByLayoutForUpdate(1L)).thenReturn(List.of(event));
         return event;
     }
 
@@ -979,7 +979,7 @@ class HallServiceTest {
         assertThatThrownBy(() -> service.updateSeats(grid.id(), request))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("bookings: A2");
         var order = inOrder(events, halls, bookedSeats);
-        order.verify(events).findByHallForUpdate(grid.id());
+        order.verify(events).findByLayoutForUpdate(grid.id());
         order.verify(halls).findByIdForUpdate(grid.id());
         order.verify(bookedSeats).findBookedSeatIds(List.of(20L, 21L));
         verify(entityManager, never()).flush();
@@ -1085,7 +1085,7 @@ class HallServiceTest {
         assertThat(SeatMapObject.forHall(hall, false)).isEmpty();
         assertThat(SeatMapObject.forHall(hall, true)).containsExactly(
                 new SeatMapObject.SeatingTiers(new SeatMapObject.TierData(Map.of("section:10", TERRACE))));
-        verify(events).findByHallForUpdate(1L);
+        verify(events).findByLayoutForUpdate(1L);
     }
 
     @Test
@@ -1135,7 +1135,7 @@ class HallServiceTest {
         assertThat(result.sections()).hasSize(2);
         assertThat(result.sections().getFirst().surfaceKey()).isNull();
         assertThat(result.seats().getFirst().standKey()).isNull();
-        verify(events).findByHallForUpdate(1L);
+        verify(events).findByLayoutForUpdate(1L);
     }
 
     @Test
@@ -1163,7 +1163,7 @@ class HallServiceTest {
     void reducingOrConvertingAnExistingTerraceHonoursActiveReservationsPerEvent() {
         service.create(new CreateHallRequest("Theatre", null, true, 1, 1, null, null));
         service.updateSeats(1L, unnumbered(band(10L, 100)));
-        var current = proxy(HallRepository.GaCapacity.class);
+        var current = proxy(HallLayoutRepository.GaCapacity.class);
         when(current.getId()).thenReturn(10L);
         when(current.getCapacity()).thenReturn(100);
         when(halls.findGaCapacities(1L)).thenReturn(List.of(current));
@@ -1171,13 +1171,13 @@ class HallServiceTest {
         first.setId(100L);
         var second = new Event();
         second.setId(101L);
-        when(events.findByHallForUpdate(1L)).thenReturn(List.of(first, second));
+        when(events.findByLayoutForUpdate(1L)).thenReturn(List.of(first, second));
         when(bookings.sumConfirmedQuantityBySection(100L, 10L)).thenReturn(45L);
         when(bookings.sumReservedQuantityBySection(100L, 10L, clock.instant())).thenReturn(5L);
         when(bookings.sumConfirmedQuantityBySection(101L, 10L)).thenReturn(40L);
 
         service.updateSeats(1L, unnumbered(band(10L, 100)));
-        verify(events, times(2)).findByHallForUpdate(1L);
+        verify(events, times(2)).findByLayoutForUpdate(1L);
         verifyNoInteractions(bookings);
         assertThatThrownBy(() -> service.updateSeats(1L, unnumbered(band(10L, 49))))
                 .isInstanceOf(BusinessRuleException.class).hasMessageContaining("50 booked or held");

@@ -6,7 +6,7 @@ import com.eventticketing.catalog.domain.Seat;
 import com.eventticketing.catalog.service.TablePlan;
 import com.eventticketing.catalog.domain.SectionBookingMode;
 import com.eventticketing.catalog.repository.EventRepository;
-import com.eventticketing.catalog.repository.HallRepository;
+import com.eventticketing.catalog.repository.HallLayoutRepository;
 import com.eventticketing.catalog.repository.SeatRepository;
 import com.eventticketing.common.exception.BusinessRuleException;
 import com.eventticketing.common.exception.ConflictException;
@@ -34,7 +34,7 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class TicketInventoryService {
     private final EventRepository events;
-    private final HallRepository halls;
+    private final HallLayoutRepository halls;
     private final SeatRepository seats;
     private final BookingRepository bookings;
     private final SeatTicketStockRepository stock;
@@ -90,7 +90,7 @@ public class TicketInventoryService {
         List<Row> rows = TicketWorkbook.read(workbook);
         Event event = events.findByIdForUpdate(eventId)
                 .orElseThrow(() -> ResourceNotFoundException.of("Event", eventId));
-        Long hallId = event.getHall().getId();
+        Long hallId = event.getLayout().getId();
         halls.findByIdForUpdate(hallId).orElseThrow(() -> ResourceNotFoundException.of("Hall", hallId));
         var plan = plan(event, rows, workbook);
         if (!token.equals(plan.preview().previewToken())) {
@@ -115,7 +115,7 @@ public class TicketInventoryService {
         var plan = new TablePlan(event);
         Set<Long> assigned = stock.assignedSeatIds(id);
         var tableIds = stock.assignedTableIds(id);
-        for (Seat seat : seats.findByHallIdOrderByRowIndexAscSeatNumberAsc(event.getHall().getId())) {
+        for (Seat seat : seats.findByLayoutIdOrderByRowIndexAscSeatNumberAsc(event.getLayout().getId())) {
             if (seat.getSection() == null || seat.getSection().getBookingMode() != SectionBookingMode.SEATED) continue;
             var owner = plan.owner(seat.getId());
             if (owner != null && owner.singlePass()) continue;
@@ -228,7 +228,7 @@ public class TicketInventoryService {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             StringBuilder input = new StringBuilder().append(event.getId()).append(':')
-                    .append(event.getHall().getId()).append(':').append(event.isExternalSeatTickets());
+                    .append(event.getLayout().getId()).append(':').append(event.isExternalSeatTickets());
             new TreeMap<>(state.targets()).forEach((label, target) -> input
                     .append('|').append(target.identity()).append(':').append(target.sectionId())
                     .append(':').append(target.assigned()).append(':').append(label.length()).append(':').append(label));

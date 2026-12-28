@@ -1,6 +1,6 @@
 package com.eventticketing.catalog.service;
 
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.Seat;
 import com.eventticketing.catalog.domain.Section;
 import com.eventticketing.catalog.domain.SectionShape;
@@ -21,7 +21,7 @@ import java.util.stream.Collectors;
 final class SeatedOutlines {
     private SeatedOutlines() {}
 
-    static void complete(Hall hall, StandItem stand, Set<Section> sections, List<Seat> seats) {
+    static void complete(HallLayout hall, StandItem stand, Set<Section> sections, List<Seat> seats) {
         for (var section : sections) {
             if (section.surfaceKey() == null && !section.getPoints().isEmpty()) {
                 throw new BusinessRuleException("One section boundary cannot span multiple stands.");

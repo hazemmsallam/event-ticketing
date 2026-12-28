@@ -48,7 +48,7 @@ public class Section extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "layout_id", nullable = false)
-    private Hall hall;
+    private HallLayout layout;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "surface_id", nullable = false)

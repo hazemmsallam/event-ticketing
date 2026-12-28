@@ -1,7 +1,7 @@
 package com.eventticketing.catalog.dto;
 
 import com.eventticketing.catalog.domain.Event;
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.Organizer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -13,16 +13,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class EventResponseTest {
     @Test
     void maxCapacityTracksThePinnedLayoutIndependentlyOfTheBookingLimit() {
-        Hall venue = new Hall();
+        HallLayout venue = new HallLayout();
         venue.setId(1L);
         venue.setCapacity(900);
-        Hall layout = new Hall();
+        HallLayout layout = new HallLayout();
         layout.setId(2L);
         layout.setVenue(venue.venue());
         layout.setCapacity(140);
         Event event = new Event();
         event.setOrganizer(new Organizer());
-        event.setHall(layout);
+        event.setLayout(layout);
 
         assertEquals(140, EventResponse.from(event, List.of(), 5).maxCapacity());
         layout.setCapacity(160);

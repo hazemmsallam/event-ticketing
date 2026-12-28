@@ -1,6 +1,6 @@
 package com.eventticketing.catalog.service;
 
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.TableShape;
 import com.eventticketing.common.exception.BusinessRuleException;
 
@@ -12,7 +12,7 @@ import java.awt.geom.Ellipse2D;
 final class RoomBounds {
     private RoomBounds() {}
 
-    static void validate(Hall hall) {
+    static void validate(HallLayout hall) {
         if (hall.getHallDesign() == null) return;
         var room = SectionGeometry.sectionArea(hall.getHallDesign().scene().outline());
         // Allow subpixel roundoff along a shared wall, including reprojected curved edges.

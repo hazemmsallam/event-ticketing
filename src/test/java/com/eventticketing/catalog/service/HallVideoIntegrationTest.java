@@ -1,7 +1,7 @@
 package com.eventticketing.catalog.service;
 
-import com.eventticketing.catalog.domain.Hall;
-import com.eventticketing.catalog.repository.HallRepository;
+import com.eventticketing.catalog.domain.HallLayout;
+import com.eventticketing.catalog.repository.HallLayoutRepository;
 import com.eventticketing.common.exception.BusinessRuleException;
 import com.eventticketing.common.upload.HallVideoStorage;
 import org.junit.jupiter.api.Test;
@@ -34,14 +34,14 @@ class HallVideoIntegrationTest {
         registry.add("spring.datasource.password", MYSQL::getPassword);
     }
 
-    @Autowired HallRepository halls;
+    @Autowired HallLayoutRepository halls;
     @Autowired HallService hallService;
     @Autowired HallVideoService videos;
     @Autowired HallVideoStorage files;
     @Autowired JdbcTemplate jdbc;
 
     @Test void chunkBoundariesRollbackReplacementAndHallDeletion() throws Exception {
-        Hall hall = new Hall();
+        HallLayout hall = new HallLayout();
         hall.setName("Video hall");
         hall.setCapacity(50);
         long hallId = halls.saveAndFlush(hall).getId();

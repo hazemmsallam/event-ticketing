@@ -45,7 +45,7 @@ class MixedBookingServiceTest {
     private final SeatTicketStockRepository stock = proxy(SeatTicketStockRepository.class);
     private final CustomerId customer = new CustomerId(UUID.randomUUID());
     private final Instant now = Instant.parse("2026-09-29T12:00:00Z");
-    private final Hall hall = new Hall();
+    private final HallLayout hall = new HallLayout();
     private final Event event = new Event();
     private final Section seated = section(SEATED, "Seats", SectionBookingMode.SEATED, null);
     private final Section standing = section(STANDING, "Standing", SectionBookingMode.GENERAL_ADMISSION, 10);
@@ -79,7 +79,7 @@ class MixedBookingServiceTest {
         hall.addSection(vipStanding);
         event.setId(EVENT);
         event.setName("Show");
-        event.setHall(hall);
+        event.setLayout(hall);
         event.setStatus(EventStatus.PUBLISHED);
         event.addPricing(new EventPricing(seated, new BigDecimal("20.00")));
         event.addPricing(new EventPricing(standing, new BigDecimal("5.00")));
@@ -137,7 +137,7 @@ class MixedBookingServiceTest {
             seat.setLayoutY(50);
             seat.setLayoutWidth(18);
         }
-        when(seats.findByHallIdOrderByRowIndexAscSeatNumberAsc(hall.getId()))
+        when(seats.findByLayoutIdOrderByRowIndexAscSeatNumberAsc(hall.getId()))
                 .thenReturn(Arrays.stream(ids).map(seatById::get).toList());
     }
 

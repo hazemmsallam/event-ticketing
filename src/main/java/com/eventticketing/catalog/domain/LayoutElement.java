@@ -19,7 +19,7 @@ public abstract class LayoutElement extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "layout_id", nullable = false)
-    private Hall hall;
+    private HallLayout layout;
 
     public abstract LayoutObjectType getObjectType();
 

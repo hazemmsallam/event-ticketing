@@ -57,13 +57,13 @@ public record EventResponse(
                 e.getStartAt(),
                 e.getEndAt(),
                 e.getStatus(),
-                e.getHall().getCapacity(),
+                e.getLayout().getCapacity(),
                 limit,
                 e.isSeatMap3d(),
                 e.isAllowViewSwitch(),
                 OrganizerResponse.from(e.getOrganizer()),
-                HallSummaryResponse.from(e.getHall()),
-                pricing, tables, e.getHall().getId(), e.getHall().getLayoutName(), layoutEdit
+                HallSummaryResponse.from(e.getLayout()),
+                pricing, tables, e.getLayout().getId(), e.getLayout().getLayoutName(), layoutEdit
         );
     }
 }

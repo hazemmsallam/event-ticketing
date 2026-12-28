@@ -48,7 +48,7 @@ public record BookingResponse(
                 b.getEvent().getStartAt(),
                 b.getEvent().getEndAt(),
                 b.getEvent().getImageUrl(),
-                b.getEvent().getHall() == null ? null : b.getEvent().getHall().venue().getName(),
+                b.getEvent().getLayout() == null ? null : b.getEvent().getLayout().venue().getName(),
                 b.getCustomerRef(),
                 b.getStatus(),
                 b.getQuantity(),

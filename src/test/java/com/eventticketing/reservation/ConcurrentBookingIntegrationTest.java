@@ -79,6 +79,38 @@ class ConcurrentBookingIntegrationTest {
 
     @Autowired OrganizerService organizerService;
     @Autowired HallService hallService;
+    @Autowired com.eventticketing.reservation.service.SeatBlockService blocks;
+
+    @Test
+    void individualAvailabilityAgreesAcrossEventAndMapWhenSeatsAreClosedOrHeld() {
+        var organizer = organizerService.create(new CreateOrganizerRequest("Availability", "check@example.com", "+101")).id();
+        var hall = hallService.create(new CreateHallRequest("Closure test", "Test street", true, 1, 3, null, null));
+        var event = publishedEvent(organizer, hall, "Closure event", "12.00");
+        var id = hall.seats().getFirst().id();
+        var close = new com.eventticketing.reservation.service.SeatBlockService.Change(java.util.Set.of(id), true);
+        var open = new com.eventticketing.reservation.service.SeatBlockService.Change(java.util.Set.of(id), false);
+        assertParity(event, 3, 0);
+        assertThat(blocks.update(event, close)).isEqualTo(1);
+        assertThat(blocks.update(event, close)).isZero();
+        assertParity(event, 2, 1);
+        assertThatThrownBy(() -> reservationService.createBooking(
+                new CreateBookingRequest(event, List.of(id), null), customer("refused")))
+                .isInstanceOf(ConflictException.class);
+        assertThat(blocks.update(event, open)).isEqualTo(1);
+        assertParity(event, 3, 0);
+        reservationService.createBooking(new CreateBookingRequest(event, List.of(id), null), customer("owner"));
+        assertThatThrownBy(() -> blocks.update(event, close)).isInstanceOf(ConflictException.class);
+        assertParity(event, 2, 0);
+    }
+
+    private void assertParity(Long event, int available, int blocked) {
+        var map = reservationService.getSeatMap(event);
+        var summary = reservationService.getPriceSummary(event);
+        assertThat(summary).isEqualTo(map.withoutSeats());
+        assertThat(summary.sections().getFirst().available()).isEqualTo(available);
+        assertThat(summary.sections().getFirst().blockedCount()).isEqualTo(blocked);
+        assertThat(eventService.get(event).pricing().getFirst().available()).isEqualTo(available);
+    }
     @Autowired EventService eventService;
     @Autowired ReservationService reservationService;
     @Autowired PaymentService paymentService;
@@ -449,6 +481,8 @@ class ConcurrentBookingIntegrationTest {
         var saved = hallService.updateSeats(hall.id(), tableEdit(hall, "A", "WHOLE_TABLE", true));
         var offers = reservationService.getSeatMap(event).tables();
         assertThat(offers).hasSize(2);
+        assertThat(reservationService.getPriceSummary(event))
+                .isEqualTo(reservationService.getSeatMap(event).withoutSeats());
         assertThat(offers).filteredOn(t -> t.offer().tableId().equals(tableA.id())).singleElement()
                 .satisfies(t -> assertThat(t.status()).isEqualTo(SeatAvailabilityStatus.RESERVED));
         assertThat(offers).filteredOn(t -> t.offer().label().equals("B")).singleElement().satisfies(t -> {
@@ -544,6 +578,8 @@ class ConcurrentBookingIntegrationTest {
                 "Rush Arena", "4 Main St", false, null, null, null, 3));
         Long gaSectionId = hall.sections().get(0).id();
         Long eventId = publishedEvent(organizerId, hall, "Rush Show", "10.00");
+        assertThat(reservationService.getPriceSummary(eventId))
+                .isEqualTo(reservationService.getSeatMap(eventId).withoutSeats());
 
         int successes = race(10, n -> reservationService.createBooking(
                 gaOnly(eventId, gaSectionId, 1), customer("rush-" + n)));

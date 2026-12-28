@@ -2,10 +2,6 @@ package com.eventticketing.catalog.service;
 
 import com.eventticketing.catalog.domain.*;
 import com.eventticketing.common.exception.BusinessRuleException;
-import com.eventticketing.reservation.config.ReservationProperties;
-import com.eventticketing.reservation.repository.BookingRepository;
-import com.eventticketing.reservation.repository.BookingSeatRepository;
-import com.eventticketing.reservation.repository.SeatTicketStockRepository;
 
 import java.time.Instant;
 import java.util.*;
@@ -17,27 +13,34 @@ final class TableEditGuard {
     private final Set<Long> occupiedSeats;
     private final Set<Long> occupiedTables;
     private final Set<Long> importedSeats;
-    private final Set<Long> importedTables = new HashSet<>();
+    private final Set<Long> importedTables;
     private final Set<Long> overridden = new HashSet<>();
-    private final ReservationProperties policy;
+    private final LayoutSales policy;
     private final Map<VenueTable, Drawing> drawings;
 
-    TableEditGuard(Hall hall, List<Event> events, BookingRepository bookings, BookingSeatRepository seats,
-                   SeatTicketStockRepository stock, Set<Long> importedSeats, ReservationProperties policy, Instant now) {
+    // Read once under the event/layout locks. No query may auto-flush an edited graph later.
+    static TableEditGuard snapshot(HallLayout hall, List<Event> events, Set<Long> importedSeats,
+                                   LayoutSales sales, Instant now) {
+        var use = sales.tableUse(events.stream().map(Event::getId).toList(), now);
+        return new TableEditGuard(hall, events, importedSeats, sales,
+                use.occupiedTables(), use.occupiedSeats(), use.importedTables());
+    }
+
+    private TableEditGuard(HallLayout hall, List<Event> events, Set<Long> importedSeats, LayoutSales policy,
+                           Set<Long> occupiedTables, Set<Long> occupiedSeats, Set<Long> importedTables) {
         this.events = events;
         this.policy = policy;
         this.importedSeats = importedSeats;
+        this.occupiedTables = occupiedTables;
+        this.occupiedSeats = occupiedSeats;
+        this.importedTables = importedTables;
         drawings = drawingsOf(hall);
-        var ids = events.stream().map(Event::getId).toList();
-        occupiedTables = bookings.occupiedTableIds(ids, now);
-        occupiedSeats = seats.occupiedSeatIds(ids, now);
         for (var event : events) {
-            importedTables.addAll(stock.assignedTableIds(event.getId()));
             for (var override : event.getTableOverrides()) overridden.add(override.getTableId());
         }
     }
 
-    void check(Hall hall, Map<String, HallTables.Table> before, boolean confirmed) {
+    void check(HallLayout hall, Map<String, HallTables.Table> before, boolean confirmed) {
         var after = HallTables.snapshot(hall);
         var changed = new LinkedHashSet<VenueTable>();
         var keys = new TreeSet<>(before.keySet());
@@ -70,7 +73,7 @@ final class TableEditGuard {
         var names = events.stream().map(e -> Objects.toString(e.getName(), "Event") + " (#" + e.getId() + ")").toList();
         var labels = changed.stream().map(o -> (o.getSection() == null ? "" : o.getSection().getName() + " / ")
                 + Objects.toString(o.getLabel(), "Unlabelled table")).toList();
-        throw new BusinessRuleException("Confirm table changes: " + summary(labels)
+        throw new BusinessRuleException("TABLE_CHANGE_CONFIRMATION_REQUIRED", "Confirm table changes: " + summary(labels)
                 + ". This layout is in use by " + summary(names)
                 + ". Saving changes the live map and may change availability, prices and ticket issuance."
                 + " A whole table uses the section price once, not once per chair."
@@ -134,7 +137,7 @@ final class TableEditGuard {
     private record Drawing(String label, TableShape shape, Integer x, Integer y, Integer z,
                            Integer rotation, Integer width, Integer depth, Integer height) {}
 
-    private static Map<VenueTable, Drawing> drawingsOf(Hall hall) {
+    private static Map<VenueTable, Drawing> drawingsOf(HallLayout hall) {
         var result = new LinkedHashMap<VenueTable, Drawing>();
         for (var o : hall.getTables()) {
             result.put(o, new Drawing(o.getLabel(), o.getShape(), o.getLayoutX(), o.getLayoutY(), o.getLayoutZ(),

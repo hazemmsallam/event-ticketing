@@ -1,7 +1,7 @@
 package com.eventticketing.catalog.service;
 
 import com.eventticketing.catalog.domain.ArchitectureTemplate;
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.HallType;
 import com.eventticketing.catalog.domain.SectionBookingMode;
 import com.eventticketing.catalog.domain.SectionShape;
@@ -18,7 +18,7 @@ import com.eventticketing.catalog.dto.StandItem;
 import com.eventticketing.catalog.dto.UpdateHallSeatsRequest;
 import com.eventticketing.catalog.repository.EventPricingRepository;
 import com.eventticketing.catalog.repository.EventRepository;
-import com.eventticketing.catalog.repository.HallRepository;
+import com.eventticketing.catalog.repository.HallLayoutRepository;
 import com.eventticketing.common.exception.BusinessRuleException;
 import com.eventticketing.reservation.config.ReservationProperties;
 import com.eventticketing.reservation.repository.BookingRepository;
@@ -60,11 +60,11 @@ class StadiumDesignTest {
             """;
 
     private final ObjectMapper json = new ObjectMapper();
-    private final HallRepository halls = proxy(HallRepository.class);
-    private final HallService service = new HallService(halls, proxy(BookingSeatRepository.class),
-            proxy(BookingRepository.class), proxy(EventPricingRepository.class), proxy(SeatTicketStockRepository.class),
-            proxy(EventRepository.class), Clock.fixed(Instant.EPOCH, ZoneOffset.UTC),
-            new ReservationProperties(null, 10, null));
+    private final HallLayoutRepository halls = proxy(HallLayoutRepository.class);
+    private final HallService service = new HallService(halls, proxy(EventPricingRepository.class),
+            proxy(EventRepository.class), new com.eventticketing.reservation.service.LayoutSalesAdapter(
+                    proxy(BookingRepository.class), proxy(BookingSeatRepository.class), proxy(SeatTicketStockRepository.class),
+                    new ReservationProperties(null, 10, null)), Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
 
     private static <T> T proxy(Class<T> type) {
         return mock(type, withSettings().mockMaker(MockMakers.PROXY));
@@ -82,8 +82,8 @@ class StadiumDesignTest {
             template.getHallTypes().add(HallType.STADIUM);
             when(halls.lockTemplate(code)).thenReturn(Optional.of(template));
         }
-        when(halls.save(any(Hall.class))).thenAnswer(call -> {
-            Hall hall = call.getArgument(0);
+        when(halls.save(any(HallLayout.class))).thenAnswer(call -> {
+            HallLayout hall = call.getArgument(0);
             hall.setId(1L);
             when(halls.findByIdForUpdate(1L)).thenReturn(Optional.of(hall));
             when(halls.findById(1L)).thenReturn(Optional.of(hall));
@@ -185,8 +185,8 @@ class StadiumDesignTest {
     @Test
     void aCopyKeepsTheBuildingAndAnEmptyLayoutStartsWithoutOne() throws Exception {
         service.updateSeats(1L, save("CUSTOM_STADIUM", design()));
-        var made = new Hall[1];
-        when(halls.saveAndFlush(any(Hall.class))).thenAnswer(call -> {
+        var made = new HallLayout[1];
+        when(halls.saveAndFlush(any(HallLayout.class))).thenAnswer(call -> {
             made[0] = call.getArgument(0);
             made[0].setId(2L);
             return made[0];

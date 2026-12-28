@@ -1,6 +1,6 @@
 package com.eventticketing.catalog.service;
 
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.VenueTable;
 import com.eventticketing.catalog.domain.Seat;
 import com.eventticketing.catalog.domain.Section;
@@ -26,7 +26,7 @@ final class HallTables {
                  Integer capacity, Set<Seat> chairs) {}
 
     /** Resolve editor keys only after all tables, including new ones, have been reconciled. */
-    static void assignChairs(Hall hall, Map<Seat, SeatEditItem> items) {
+    static void assignChairs(HallLayout hall, Map<Seat, SeatEditItem> items) {
         Map<String, VenueTable> tables = new HashMap<>();
         for (VenueTable table : hall.getTables()) {
             if (table.getTableKey() != null && tables.putIfAbsent(table.getTableKey(), table) != null) {
@@ -48,7 +48,7 @@ final class HallTables {
         });
     }
 
-    static Map<String, Table> snapshot(Hall hall) {
+    static Map<String, Table> snapshot(HallLayout hall) {
         Map<String, Table> result = new HashMap<>();
         for (VenueTable obj : hall.getTables()) {
             String key = obj.getTableKey();
@@ -108,7 +108,7 @@ final class HallTables {
     }
 
     /** Only a chairless table adds places beyond the real seat count. */
-    static long validate(Hall hall, Map<String, Table> before, List<LayoutObjectItem> items) {
+    static long validate(HallLayout hall, Map<String, Table> before, List<LayoutObjectItem> items) {
         Map<String, Table> tables = snapshot(hall);
         Set<String> explicit = new HashSet<>();
         if (items != null) {

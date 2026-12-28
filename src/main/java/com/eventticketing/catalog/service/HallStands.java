@@ -2,7 +2,7 @@ package com.eventticketing.catalog.service;
 
 import com.eventticketing.catalog.domain.Event;
 import com.eventticketing.catalog.domain.EventStatus;
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.Seat;
 import com.eventticketing.catalog.domain.Section;
 import com.eventticketing.catalog.domain.SectionBookingMode;
@@ -35,7 +35,7 @@ final class HallStands {
      * Move it to a surface only when the whole section belongs there. Keep table layouts
      * and unbounded drafts on the floor, and leave explicit surface assignments alone.
      */
-    static void promoteLegacy(Hall hall) {
+    static void promoteLegacy(HallLayout hall) {
         var candidates = hall.getSections().stream()
                 .filter(s -> s.surfaceKey() == null && raised(s.getTiering()))
                 .filter(s -> s.getPoints().size() >= 3 && s.getPoints().size() <= 2000).toList();
@@ -99,7 +99,7 @@ final class HallStands {
         return t.heights().size();
     }
 
-    static void validate(Hall hall) {
+    static void validate(HallLayout hall) {
         Map<String, StandItem> stands = new HashMap<>();
         Map<String, Area> footprints = new HashMap<>();
         for (var stand : hall.getStands()) {
@@ -200,7 +200,7 @@ final class HallStands {
                 .forEach(s -> s.setTiering(null));
     }
 
-    private static void validateZones(Hall hall, StandItem stand, Area footprint,
+    private static void validateZones(HallLayout hall, StandItem stand, Area footprint,
                                       Iterable<Section> sections, List<Seat> seats) {
         // A split can leave aisles uncovered. Compare polygons, not just their corners,
         // so an edge crossing a concave cut-out cannot escape the physical surface.
@@ -280,7 +280,7 @@ final class HallStands {
     }
 
     // New sales zones require prices before they can go on sale, even if no seat ID changed.
-    static void checkLivePrices(Hall hall, List<Event> events) {
+    static void checkLivePrices(HallLayout hall, List<Event> events) {
         if (hall.getStands().isEmpty()) return;
         for (Event event : events) {
             if (event.getStatus() != EventStatus.PUBLISHED && event.getStatus() != EventStatus.SOLD_OUT) continue;

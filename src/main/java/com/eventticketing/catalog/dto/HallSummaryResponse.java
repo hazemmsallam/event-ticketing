@@ -1,6 +1,6 @@
 package com.eventticketing.catalog.dto;
 
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.HallType;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -19,7 +19,7 @@ public record HallSummaryResponse(
         Long defaultLayoutId,
         HallType hallType
 ) {
-    public static HallSummaryResponse from(Hall h) {
+    public static HallSummaryResponse from(HallLayout h) {
         var venue = h.venue();
         return new HallSummaryResponse(venue.getId(), venue.getName(), venue.getAddress(), venue.getGoogleMapsUrl(), h.getCapacity(),
                 h.isSeated(), venue.getImageUrls(), HallVideo.from(venue.getVideoRef()), venue.preferredLayoutId(),

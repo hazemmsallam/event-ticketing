@@ -2,10 +2,11 @@ package com.eventticketing.reservation.service;
 
 import com.eventticketing.catalog.domain.Event;
 import com.eventticketing.catalog.domain.EventStatus;
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.repository.EventRepository;
 import com.eventticketing.catalog.repository.SeatRepository;
 import com.eventticketing.common.exception.BusinessRuleException;
+import com.eventticketing.common.exception.ConflictException;
 import com.eventticketing.payment.PaymentGateway;
 import com.eventticketing.payment.PaymentResult;
 import com.eventticketing.reservation.config.ReservationProperties;
@@ -47,9 +48,9 @@ class PaymentServiceTest {
         var bookings = proxy(BookingRepository.class);
         var payments = proxy(PaymentRepository.class);
         var events = proxy(EventRepository.class);
-        var hall = new Hall();
+        var hall = new HallLayout();
         hall.setCapacity(5);
-        event.setHall(hall);
+        event.setLayout(hall);
         event.setId(1L);
         event.setStatus(EventStatus.PUBLISHED);
         event.setEndAt(NOW.plusSeconds(3600));
@@ -71,6 +72,7 @@ class PaymentServiceTest {
             payment.setId(3L);
             return payment;
         });
+        when(payments.findByBookingId(2L)).thenAnswer(call -> Optional.ofNullable(payment));
         when(payments.findById(3L)).thenAnswer(call -> Optional.of(payment));
         when(payments.findEventId(3L)).thenReturn(Optional.of(1L));
         reservations = new ReservationService(bookings, proxy(BookingSeatRepository.class), payments, events,
@@ -143,5 +145,54 @@ class PaymentServiceTest {
         assertThat(payment.getStatus()).isEqualTo(PaymentStatus.FAILED);
         assertThat(booking.getTickets()).isEmpty();
         verify(gateway, never()).refund(any());
+    }
+
+    @Test
+    void timeoutPreservesTheAttemptUntilItsOutcomeIsKnown() {
+        when(gateway.charge(eq("buyer"), eq(BigDecimal.TEN), anyString()))
+                .thenThrow(new IllegalStateException("timeout"));
+
+        assertThatThrownBy(() -> service.pay(2L, "buyer"))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("still processing");
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.INITIATED);
+        assertThat(payment.getIdempotencyKey()).isEqualTo("booking-2-1");
+        assertThatThrownBy(() -> service.pay(2L, "buyer"))
+                .isInstanceOf(ConflictException.class);
+        verify(gateway, times(1)).charge(any(), any(), any());
+
+        reservations.reconcile(3L, Optional.of(PaymentResult.ok("recovered")));
+        reservations.reconcile(3L, Optional.of(PaymentResult.ok("recovered")));
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
+        assertThat(booking.getTickets()).hasSize(1);
+        assertThat(booking.getPaymentRef()).isEqualTo("recovered");
+    }
+
+    @Test
+    void retryAfterDeclineUsesANewKeyAndTheCurrentTotal() {
+        when(gateway.charge("buyer", BigDecimal.TEN, "booking-2-1")).thenReturn(PaymentResult.failed("declined"));
+        assertThat(service.pay(2L, "buyer").success()).isFalse();
+        booking.setTotalAmount(BigDecimal.ONE);
+        when(gateway.charge("buyer", BigDecimal.ONE, "booking-2-2")).thenReturn(PaymentResult.ok("retry"));
+        assertThat(service.pay(2L, "buyer").success()).isTrue();
+        assertThat(payment.getAmount()).isEqualByComparingTo(BigDecimal.ONE);
+        assertThat(payment.getAttempt()).isEqualTo(2);
+        assertThat(booking.getTickets()).hasSize(1);
+    }
+
+    @Test
+    void manualReviewAndRequeueKeepTheOriginalPaymentAttempt() {
+        var ctx = reservations.beginPayment(2L, "buyer");
+        for (int i = 0; i < 6; i++) {
+            reservations.recordReconcileFailure(ctx.paymentId(), "lookup failed");
+        }
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.NEEDS_REVIEW);
+        assertThat(payment.getReconcileAttempts()).isEqualTo(6);
+        reservations.requeueForReconciliation(ctx.paymentId());
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.INITIATED);
+        assertThat(payment.getReconcileAttempts()).isZero();
+        assertThat(payment.getLastReconcileAt()).isNull();
+        assertThat(payment.getLastReconcileError()).isNull();
+        assertThat(payment.getIdempotencyKey()).isEqualTo(ctx.idempotencyKey());
+        verifyNoInteractions(gateway);
     }
 }

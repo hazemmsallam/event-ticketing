@@ -72,8 +72,10 @@ class EventSeatMapTransferTest {
         SectionAvailabilityResponse section = new SectionAvailabilityResponse(1L, "First Class",
                 SectionBookingMode.SEATED, new BigDecimal("15.00"), BigDecimal.ONE, SEATS,
                 status == SeatAvailabilityStatus.AVAILABLE ? SEATS : SEATS - 1, 0, 0, null, List.of(), "#1b568f", 0, 0);
-        when(reservations.getSeatMap(7L)).thenReturn(new EventSeatMapResponse(7L, 11L, "Stadium", true, 4224, 3040,
-                SEATS, SEATS, 0, 0, seats, List.of(), List.of(section), List.of(), 10, true, "GOLD-GOLD", 0));
+        var snapshot = new EventSeatMapResponse(7L, 11L, "Stadium", true, 4224, 3040,
+                SEATS, SEATS, 0, 0, seats, List.of(), List.of(section), List.of(), 10, true, "GOLD-GOLD", 0);
+        when(reservations.getSeatMap(7L)).thenReturn(snapshot);
+        when(reservations.getPriceSummary(7L)).thenReturn(snapshot.withoutSeats());
     }
 
     private HttpResponse<byte[]> get(String query, String... headers) throws Exception {

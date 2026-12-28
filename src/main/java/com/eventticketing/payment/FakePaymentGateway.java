@@ -21,12 +21,16 @@ public class FakePaymentGateway implements PaymentGateway {
 
     private static final Logger log = LoggerFactory.getLogger(FakePaymentGateway.class);
 
-    /** idempotencyKey -> gateway reference. */
-    private final Map<String, String> ledger = new ConcurrentHashMap<>();
+    // A refund closes a charge but must never release its idempotency key for reuse.
+    private record Charge(String reference, boolean refunded) {}
+
+    private final Map<String, Charge> ledger = new ConcurrentHashMap<>();
 
     @Override
     public PaymentResult charge(String customerRef, BigDecimal amount, String idempotencyKey) {
-        String reference = ledger.computeIfAbsent(idempotencyKey, key -> "PAY-" + UUID.randomUUID());
+        Charge charge = ledger.computeIfAbsent(idempotencyKey,
+                key -> new Charge("PAY-" + UUID.randomUUID(), false));
+        String reference = charge.reference();
         log.info("Fake payment approved: customer={}, amount={}, key={}, ref={}",
                 customerRef, amount, idempotencyKey, reference);
         return PaymentResult.ok(reference);
@@ -34,12 +38,15 @@ public class FakePaymentGateway implements PaymentGateway {
 
     @Override
     public Optional<PaymentResult> lookup(String idempotencyKey) {
-        return Optional.ofNullable(ledger.get(idempotencyKey)).map(PaymentResult::ok);
+        return Optional.ofNullable(ledger.get(idempotencyKey))
+                .filter(charge -> !charge.refunded())
+                .map(charge -> PaymentResult.ok(charge.reference()));
     }
 
     @Override
     public void refund(String reference) {
-        ledger.values().removeIf(ref -> ref.equals(reference));
+        ledger.replaceAll((key, charge) -> !charge.refunded() && charge.reference().equals(reference)
+                ? new Charge(reference, true) : charge);
         log.info("Fake refund issued for ref={}", reference);
     }
 }

@@ -1,7 +1,7 @@
 package com.eventticketing.catalog.service;
 
 import com.eventticketing.catalog.domain.Event;
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.Section;
 import com.eventticketing.catalog.domain.SectionBookingMode;
 import com.eventticketing.catalog.dto.SeatMapObject;
@@ -43,7 +43,7 @@ class VenueAppearanceTest {
 
     @Test
     void onlyThreeDimensionalMapsCarryAppearanceAndTheyReuseTheTierOverlay() throws Exception {
-        Hall hall = new Hall();
+        HallLayout hall = new HallLayout();
         hall.setSeated(true);
         var profile = json.readValue(PROFILE, VenueAppearance.class);
         assertThat(SeatMapObject.forHall(hall, true)).isEmpty();
@@ -69,12 +69,12 @@ class VenueAppearanceTest {
 
     @Test
     void clonedLayoutKeepsItsOwnProfileAndTheEventCanReturnToInheritance() throws Exception {
-        Hall source = new Hall();
+        HallLayout source = new HallLayout();
         source.setSeated(true);
         source.setAppearance(json.readValue(PROFILE, VenueAppearance.class));
-        Hall copy = HallLayoutCloner.copyOf(source);
+        HallLayout copy = HallLayoutCloner.copyOf(source);
         Event event = new Event();
-        event.setHall(copy);
+        event.setLayout(copy);
         assertThat(event.effectiveAppearance()).isEqualTo(source.getAppearance());
         source.setAppearance(null);
         event.setAppearance(json.readValue(PROFILE.replace("GOLD", "ROSE"), VenueAppearance.class));

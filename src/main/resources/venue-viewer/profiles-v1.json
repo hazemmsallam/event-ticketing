@@ -1,0 +1,79 @@
+{
+  "plan": [
+    "index.html",
+    "viewer.css",
+    "bridge.js"
+  ],
+  "scene": [
+    "viewer.js",
+    "mobile-core.js"
+  ],
+  "renderers": [
+    {
+      "key": "standard",
+      "assets": [
+        "venue/linen.webp"
+      ]
+    },
+    {
+      "key": "custom",
+      "assets": [
+        "venue/linen.webp"
+      ]
+    },
+    {
+      "key": "auditorium",
+      "assets": [
+        "mobile-auditorium.js"
+      ]
+    },
+    {
+      "key": "ballroom",
+      "assets": [
+        "venue/linen.webp",
+        "mobile-ballroom.js",
+        "venue/carpet.webp",
+        "venue/ceiling.webp",
+        "venue/facade.webp",
+        "venue/flowers.webp",
+        "venue/setting.webp",
+        "venue/stage.webp",
+        "venue/walls.webp"
+      ]
+    },
+    {
+      "key": "roman",
+      "assets": [
+        "mobile-roman.js",
+        "venue/deck.webp",
+        "venue/homes-light.webp",
+        "venue/homes.webp",
+        "venue/leaves.webp",
+        "venue/rubble.webp",
+        "venue/stone-n.webp",
+        "venue/stone.webp"
+      ]
+    },
+    {
+      "key": "stadium",
+      "assets": [
+        "plugins/stadium-screen-v1.js",
+        "plugins/stadium-v1.js"
+      ]
+    },
+    {
+      "key": "custom-stadium",
+      "assets": [
+        "plugins/stadium-screen-v1.js",
+        "plugins/custom-stadium-v1.js"
+      ]
+    },
+    {
+      "key": "custom-hall",
+      "assets": [
+        "venue/linen.webp",
+        "plugins/custom-hall-v1.js"
+      ]
+    }
+  ]
+}

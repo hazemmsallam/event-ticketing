@@ -1,11 +1,11 @@
 package com.eventticketing.catalog.service;
 
 import com.eventticketing.catalog.domain.Event;
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.dto.VenueAppearance;
 import com.eventticketing.catalog.dto.VenueAppearanceResponse;
 import com.eventticketing.catalog.repository.EventRepository;
-import com.eventticketing.catalog.repository.HallRepository;
+import com.eventticketing.catalog.repository.HallLayoutRepository;
 import com.eventticketing.common.exception.BusinessRuleException;
 import com.eventticketing.common.exception.ResourceNotFoundException;
 import org.springframework.stereotype.Service;
@@ -13,10 +13,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class VenueAppearanceService {
-    private final HallRepository halls;
+    private final HallLayoutRepository halls;
     private final EventRepository events;
 
-    public VenueAppearanceService(HallRepository halls, EventRepository events) {
+    public VenueAppearanceService(HallLayoutRepository halls, EventRepository events) {
         this.halls = halls;
         this.events = events;
     }
@@ -28,7 +28,7 @@ public class VenueAppearanceService {
 
     @Transactional
     public VenueAppearanceResponse setLayout(Long id, VenueAppearance settings) {
-        Hall layout = layout(id, true);
+        HallLayout layout = layout(id, true);
         layout.setAppearance(settings);
         return describe(layout);
     }
@@ -45,8 +45,8 @@ public class VenueAppearanceService {
         return describe(event);
     }
 
-    private Hall layout(Long id, boolean lock) {
-        Hall hall = (lock ? halls.findByIdForUpdate(id) : halls.findById(id))
+    private HallLayout layout(Long id, boolean lock) {
+        HallLayout hall = (lock ? halls.findByIdForUpdate(id) : halls.findById(id))
                 .orElseThrow(() -> ResourceNotFoundException.of("Hall", id));
         requireSeated(hall);
         return hall;
@@ -55,20 +55,20 @@ public class VenueAppearanceService {
     private Event event(Long id, boolean lock) {
         Event event = (lock ? events.findByIdForUpdate(id) : events.findById(id))
                 .orElseThrow(() -> ResourceNotFoundException.of("Event", id));
-        requireSeated(event.getHall());
+        requireSeated(event.getLayout());
         return event;
     }
 
-    private static void requireSeated(Hall hall) {
+    private static void requireSeated(HallLayout hall) {
         if (!hall.isSeated()) throw new BusinessRuleException("Appearance requires a seated layout.");
     }
 
-    private static VenueAppearanceResponse describe(Hall layout) {
+    private static VenueAppearanceResponse describe(HallLayout layout) {
         return new VenueAppearanceResponse(layout.getAppearance(), null, layout.getId(), layout.getLayoutName());
     }
 
     private static VenueAppearanceResponse describe(Event event) {
-        Hall layout = event.getHall();
+        HallLayout layout = event.getLayout();
         return new VenueAppearanceResponse(event.getAppearance(), layout.getAppearance(), layout.getId(), event.getName());
     }
 }

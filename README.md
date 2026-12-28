@@ -1,10 +1,10 @@
 # Event Ticketing
 
-A seat-reservation system for events. Users browse published events, pick seats from a
-hall's live seat map (or buy general-admission tickets for non-seated halls), hold up to two
-seats at a time, and confirm with payment. Seats stay reserved only until a hold expires or
-payment completes, and the system guarantees the same seat can never be double-booked for the
-same event.
+[SOLID handover](docs/SOLID.md) | [Booking and payment guide](docs/BOOKING-SOLID.md) | [Regression comparison](docs/VERIFICATION.md)
+
+Users browse events, select seats, tables or general admission, hold inventory within
+the configured limits, edit their selection and confirm with simulated payment.
+Holds reserve inventory until confirmation, cancellation or expiry.
 
 Built as a **modular monolith** with Spring Boot 3 / Java 25 on **MySQL 8**. There is no cache and
 no scheduled job: every read goes to MySQL, and lapsed holds are expired lazily.
@@ -123,26 +123,15 @@ Database connection is configurable via env vars: `DB_HOST`, `DB_PORT`, `DB_NAME
 
 ## Payments & reconciliation
 
-You can't wrap "charge a card" and "commit to the database" in one atomic transaction — they're
-two systems (the dual-write problem). So payment is deliberately staged, and every charge is
-recorded durably:
+[PaymentService](src/main/java/com/eventticketing/reservation/service/PaymentService.java)
+orchestrates a short transaction to begin a payment, an external charge using the attempt's
+idempotency key, a separate transaction to record a successful charge reference, and a final
+transaction to confirm the booking and issue tickets. If a successful charge loses its hold,
+the service claims a refund before contacting the provider outside the transaction.
 
-1. **`beginPayment`** (short txn) — validate the hold, persist a `Payment` row as `INITIATED`.
-2. **`charge`** (no txn open) — call the gateway with a stable idempotency key (`booking-{id}`),
-   so a retry never double-charges.
-3. **`applyPaymentResult`** (short txn) — record the outcome and confirm the booking.
-
-If step 3 never runs (crash, DB failure, lost response), the `Payment` stays `INITIATED`.
-`ReservationService.reconcile` can resolve it: it asks the gateway what actually happened and then either
-**confirms** the booking (charge succeeded, hold still valid) or **refunds** the charge (a
-compensating action, when the seats are gone). No scheduled job calls it any more, so in-doubt
-payments stay `INITIATED` until it is triggered. The idempotency key is what makes this safe —
-the charge can be looked up and re-applied without ever double-charging. Payment states:
-`INITIATED → SUCCEEDED | FAILED | REFUNDED`.
-
-The gateway is still a `FakePaymentGateway` (always approves, with an in-memory ledger so
-`lookup`/`refund` behave like a real provider). Swap in a real `PaymentGateway` — ideally
-webhook-driven for the final confirmation — without touching the reservation core.
+Uncertain outcomes require explicit recovery. There is no scheduled recovery worker.
+The simulated gateway keeps its ledger in memory. See [payment recovery and its limits](docs/BOOKING-SOLID.md)
+before connecting a real provider.
 
 ## API docs (Swagger)
 
@@ -176,9 +165,9 @@ available and able to pull `mysql:8.0`.
 | Method | Path | Purpose |
 |--------|------|---------|
 | POST | `/api/organizers` | Create organizer |
-| GET  | `/api/organizers` · `/api/organizers/{id}` | List / get |
+| GET  | `/api/organizers` | `/api/organizers/{id}` | List / get |
 | POST | `/api/halls` | Create hall (generates seats if seated) |
-| GET  | `/api/halls` · `/api/halls/{id}` | List / get (detail includes seats) |
+| GET  | `/api/halls` | `/api/halls/{id}` | List / get (detail includes seats) |
 | POST | `/api/events` | Create event (DRAFT) |
 | GET  | `/api/events` | List all events (admin) |
 | PUT  | `/api/events/{id}/pricing` | Set per-seat-type pricing |

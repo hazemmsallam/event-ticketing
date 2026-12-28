@@ -23,7 +23,7 @@ public class Seat extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "layout_id", nullable = false)
-    private Hall hall;
+    private HallLayout layout;
 
     /** Alphabetical row prefix, e.g. "A", "B", ... "AA". */
     @Column(name = "row_label", nullable = false, length = 8)

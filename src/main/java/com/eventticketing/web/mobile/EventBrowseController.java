@@ -47,8 +47,7 @@ public class EventBrowseController {
      */
     @GetMapping("/{id}/seats")
     public EventSeatMapResponse seatMap(@PathVariable Long id, @RequestParam(defaultValue = "true") boolean seats) {
-        EventSeatMapResponse map = reservationService.getSeatMap(id);
-        return seats ? map : map.withoutSeats();
+        return seats ? reservationService.getSeatMap(id) : reservationService.getPriceSummary(id);
     }
 
     /** Live availability for a non-seated event (poll this). */

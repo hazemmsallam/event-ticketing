@@ -21,7 +21,7 @@ public interface SeatTicketStockRepository extends JpaRepository<SeatTicketStock
 
     @Query("""
             select distinct t.seatId from SeatTicketStock t
-            join Seat s on s.id = t.seatId where s.hall.id = :hallId
+            join Seat s on s.id = t.seatId where s.layout.id = :hallId
             """)
     Set<Long> protectedSeatIds(Long hallId);
 

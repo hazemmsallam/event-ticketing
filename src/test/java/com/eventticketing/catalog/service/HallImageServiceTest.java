@@ -1,12 +1,12 @@
 package com.eventticketing.catalog.service;
 
 import com.eventticketing.catalog.domain.Event;
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.Organizer;
 import com.eventticketing.catalog.dto.EventResponse;
 import com.eventticketing.catalog.dto.HallResponse;
 import com.eventticketing.catalog.dto.UpdateHallImagesRequest;
-import com.eventticketing.catalog.repository.HallRepository;
+import com.eventticketing.catalog.repository.HallLayoutRepository;
 import com.eventticketing.common.exception.BusinessRuleException;
 import com.eventticketing.common.exception.ResourceNotFoundException;
 import com.eventticketing.web.admin.HallController;
@@ -37,14 +37,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class HallImageServiceTest {
     @TempDir Path directory;
-    private final Hall hall = new Hall();
+    private final HallLayout hall = new HallLayout();
     private HallImageService service;
 
     @BeforeEach
     void setUp() {
         hall.setId(42L);
         hall.setCapacity(250);
-        var halls = mock(HallRepository.class, withSettings().mockMaker(MockMakers.PROXY));
+        var halls = mock(HallLayoutRepository.class, withSettings().mockMaker(MockMakers.PROXY));
         when(halls.findByIdForUpdate(42L)).thenReturn(Optional.of(hall));
         service = new HallImageService(halls, directory.toString());
     }
@@ -58,7 +58,7 @@ class HallImageServiceTest {
     private EventResponse event() {
         var event = new Event();
         event.setOrganizer(new Organizer());
-        event.setHall(hall);
+        event.setLayout(hall);
         return EventResponse.from(event, List.of(), 10);
     }
 

@@ -41,7 +41,7 @@ public record EventSummaryResponse(
         String layoutName
 ) implements VenuePresentation {
     public static EventSummaryResponse from(Event e) {
-        var venue = e.getHall().venue();
+        var venue = e.getLayout().venue();
         return new EventSummaryResponse(
                 e.getId(),
                 e.getName(),
@@ -56,12 +56,12 @@ public record EventSummaryResponse(
                 venue.getId(),
                 venue.getName(),
                 venue.getAddress(), venue.getGoogleMapsUrl(),
-                e.getHall().isSeated(),
+                e.getLayout().isSeated(),
                 startingPrice(e),
                 e.isSeatMap3d(),
                 e.isAllowViewSwitch(),
-                e.getHall().getId(),
-                e.getHall().getLayoutName()
+                e.getLayout().getId(),
+                e.getLayout().getLayoutName()
         );
     }
 
@@ -71,7 +71,7 @@ public record EventSummaryResponse(
             return event.getPricing().stream().map(EventPricing::getPrice).min(BigDecimal::compareTo).orElse(null);
         }
         TablePlan plan = new TablePlan(event);
-        var standalone = event.getHall().getSeats().stream()
+        var standalone = event.getLayout().getSeats().stream()
                 .filter(s -> s.getSection() != null && plan.individual(s.getId()))
                 .map(s -> s.getSection().getId()).collect(Collectors.toSet());
         var sections = event.getPricing().stream().filter(p ->

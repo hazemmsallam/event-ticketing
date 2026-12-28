@@ -53,7 +53,7 @@ class VenueAppearanceIntegrationTest {
     @Autowired HallService halls;
     @Autowired OrganizerService organizers;
     @Autowired EventService events;
-    @Autowired com.eventticketing.catalog.repository.HallRepository layouts;
+    @Autowired com.eventticketing.catalog.repository.HallLayoutRepository layouts;
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @Test

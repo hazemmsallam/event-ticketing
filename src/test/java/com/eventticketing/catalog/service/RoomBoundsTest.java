@@ -1,6 +1,6 @@
 package com.eventticketing.catalog.service;
 
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.Seat;
 import com.eventticketing.catalog.dto.HallDesign;
 import com.eventticketing.catalog.dto.PointItem;
@@ -18,8 +18,8 @@ class RoomBoundsTest {
     private final List<PointItem> outline = List.of(new PointItem(0, 0), new PointItem(300, 0),
             new PointItem(300, 150), new PointItem(100, 150), new PointItem(100, 300), new PointItem(0, 300));
 
-    private Hall room() {
-        Hall hall = new Hall();
+    private HallLayout room() {
+        HallLayout hall = new HallLayout();
         var scene = new HallDesign.Scene("classic", 7, outline, List.of(), Map.of(), Map.of());
         hall.setHallDesign(new HallDesign(2, 1, null, List.of(), null, scene));
         return hall;

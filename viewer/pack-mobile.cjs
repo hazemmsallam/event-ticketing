@@ -4,20 +4,7 @@ const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {gzipSync} = require('node:zlib');
 
-const plan = ['index.html', 'viewer.css', 'bridge.js'];
-const scene = [...plan, 'viewer.js', 'mobile-core.js'];
-const textures = names => names.split(' ').map(name => 'venue/' + name + '.webp');
-const standard = [...scene, 'venue/linen.webp'];
-const stadium = [...scene, 'plugins/stadium-screen-v1.js'];
-const profiles = {
-    plan, standard, custom:standard,
-    auditorium:[...scene, 'mobile-auditorium.js'],
-    ballroom:[...standard, 'mobile-ballroom.js', ...textures('carpet ceiling facade flowers setting stage walls')],
-    roman:[...scene, 'mobile-roman.js', ...textures('deck homes-light homes leaves rubble stone-n stone')],
-    stadium:[...stadium, 'plugins/stadium-v1.js'],
-    'custom-stadium':[...stadium, 'plugins/custom-stadium-v1.js'],
-    'custom-hall':[...standard, 'plugins/custom-hall-v1.js']
-};
+const {profiles} = require('./mobile-profiles.cjs');
 
 function pack(directory, manifest) {
     const envelope = JSON.parse(manifest);

@@ -14,7 +14,7 @@ public final class TablePlan {
     private final Map<Long, TableOffer> owners = new HashMap<>();
 
     public TablePlan(Event event) {
-        var hall = event.getHall();
+        var hall = event.getLayout();
         var configured = hall.getTables().stream().filter(t -> t.getTableKey() != null).toList();
         if (configured.isEmpty()) return;
         Map<Long, EventTableOverride> overrides = event.getTableOverrides().stream()

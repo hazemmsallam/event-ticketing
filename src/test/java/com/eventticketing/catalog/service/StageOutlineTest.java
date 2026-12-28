@@ -1,6 +1,6 @@
 package com.eventticketing.catalog.service;
 
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.dto.HallResponse;
 import com.eventticketing.catalog.dto.PointItem;
 import com.eventticketing.catalog.dto.UpdateHallSeatsRequest;
@@ -22,7 +22,7 @@ class StageOutlineTest {
     void concaveOutlineRoundTripsWithoutCreatingSections() throws Exception {
         var points = List.of(a, b, c, new PointItem(30, 20), d);
         StageOutline.validate(points, 100, 80);
-        Hall hall = new Hall();
+        HallLayout hall = new HallLayout();
         hall.setStagePoints(points);
         var response = HallResponse.from(hall, List.of(), List.of(), List.of());
         var mapper = new ObjectMapper();

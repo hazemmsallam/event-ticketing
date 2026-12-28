@@ -1,9 +1,9 @@
 package com.eventticketing.catalog.service;
 
-import com.eventticketing.catalog.domain.Hall;
-import com.eventticketing.catalog.domain.Hall.VideoRef;
+import com.eventticketing.catalog.domain.HallLayout;
+import com.eventticketing.catalog.domain.HallLayout.VideoRef;
 import com.eventticketing.catalog.dto.HallVideo;
-import com.eventticketing.catalog.repository.HallRepository;
+import com.eventticketing.catalog.repository.HallLayoutRepository;
 import com.eventticketing.common.exception.BusinessRuleException;
 import com.eventticketing.common.exception.ResourceNotFoundException;
 import com.eventticketing.common.upload.HallVideoStorage;
@@ -27,10 +27,10 @@ public class HallVideoService {
     private static final Set<String> YOUTUBE = Set.of("youtube.com", "www.youtube.com", "m.youtube.com",
             "music.youtube.com");
     private static final String INVALID_LINK = "Enter a YouTube link to a single video.";
-    private final HallRepository halls;
+    private final HallLayoutRepository halls;
     private final HallVideoStorage files;
 
-    public HallVideoService(HallRepository halls, HallVideoStorage files) {
+    public HallVideoService(HallLayoutRepository halls, HallVideoStorage files) {
         this.halls = halls;
         this.files = files;
     }
@@ -44,7 +44,7 @@ public class HallVideoService {
     @Transactional
     public HallVideo youtube(long hallId, String url) {
         String videoId = youtubeId(url);
-        Hall hall = removeCurrent(hallId);
+        HallLayout hall = removeCurrent(hallId);
         hall.setVideoRef(new VideoRef(VideoRef.Type.YOUTUBE, videoId));
         return HallVideo.from(hall.getVideoRef());
     }
@@ -65,7 +65,7 @@ public class HallVideoService {
             byte[] header = input.readNBytes(16);
             if (!mp4Header(header, file.getSize())) throw new BusinessRuleException("Invalid MP4 header.");
             input.reset();
-            Hall hall = removeCurrent(hallId);
+            HallLayout hall = removeCurrent(hallId);
             String fileId = files.store(hallId, input, file.getSize());
             hall.setVideoRef(new VideoRef(VideoRef.Type.SERVICE, fileId));
             return HallVideo.from(hall.getVideoRef());
@@ -80,8 +80,8 @@ public class HallVideoService {
     }
 
     // The hall lock serializes replacements. File deletions and inserts share the hall transaction.
-    private Hall removeCurrent(long hallId) {
-        Hall hall = halls.findByIdForUpdate(hallId)
+    private HallLayout removeCurrent(long hallId) {
+        HallLayout hall = halls.findByIdForUpdate(hallId)
                 .orElseThrow(() -> ResourceNotFoundException.of("Hall", hallId));
         if (!hall.isOriginalLayout()) {
             throw new BusinessRuleException("Edit the video on the main hall. All layouts share its video.");

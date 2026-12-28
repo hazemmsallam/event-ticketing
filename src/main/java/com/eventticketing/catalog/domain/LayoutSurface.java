@@ -21,7 +21,7 @@ public class LayoutSurface extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "layout_id", nullable = false)
-    private Hall hall;
+    private HallLayout layout;
 
     @Column(name = "surface_key", nullable = false, length = 64)
     private String key;
@@ -41,12 +41,12 @@ public class LayoutSurface extends BaseEntity {
 
     protected LayoutSurface() {}
 
-    LayoutSurface(Hall hall, String key) {
-        this.hall = hall;
+    LayoutSurface(HallLayout hall, String key) {
+        this.layout = hall;
         this.key = key;
     }
 
-    static LayoutSurface floor(Hall hall, int width, int height) {
+    static LayoutSurface floor(HallLayout hall, int width, int height) {
         LayoutSurface floor = new LayoutSurface(hall, FLOOR);
         floor.name = "Floor";
         floor.type = SurfaceType.FLAT;

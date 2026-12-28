@@ -33,13 +33,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
-/** A bookable layout. The legacy Java name is kept for existing booking and editor callers. */
+/** A bookable layout belonging to a physical Venue. Event.layout pins this identity. */
 @Entity
 @Table(name = "hall_layout")
 @Getter
 @Setter
 @NoArgsConstructor
-public class Hall extends AuditedEntity {
+public class HallLayout extends AuditedEntity {
     @Id
     @TableGenerator(name = "layout_ids", table = "layout_sequence", pkColumnName = "seq_name",
             valueColumnName = "last_id", pkColumnValue = "hall_layout", allocationSize = 1)
@@ -70,8 +70,8 @@ public class Hall extends AuditedEntity {
     private String layoutName = "Original layout";
 
     public Venue venue() { return venue; }
-    public Hall getDefaultLayout() { return venue.getDefaultLayout(); }
-    public void setDefaultLayout(Hall layout) { venue.setDefaultLayout(layout); }
+    public HallLayout getDefaultLayout() { return venue.getDefaultLayout(); }
+    public void setDefaultLayout(HallLayout layout) { venue.setDefaultLayout(layout); }
     public HallType getHallType() { return venue.getHallType(); }
     public void setHallType(HallType type) { venue.setHallType(type); }
     public String getName() { return venue.getName(); }
@@ -95,7 +95,7 @@ public class Hall extends AuditedEntity {
     @Column(name = "layout_height")
     private Integer layoutHeight = 850;
 
-    @OneToMany(mappedBy = "hall", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OneToMany(mappedBy = "layout", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("id ASC")
     private List<LayoutSurface> surfaces = new ArrayList<>();
 
@@ -262,16 +262,16 @@ public class Hall extends AuditedEntity {
     @Column(name = "numbering_scheme", length = 40)
     private SeatNumberingScheme numberingScheme;
 
-    @OneToMany(mappedBy = "hall", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OneToMany(mappedBy = "layout", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("rowIndex ASC, seatNumber ASC")
     private List<Seat> seats = new ArrayList<>();
 
     /** Room decorations, including screens, entrances and gates. */
-    @OneToMany(mappedBy = "hall", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OneToMany(mappedBy = "layout", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("id ASC")
     private List<LayoutObject> layoutObjects = new ArrayList<>();
 
-    @OneToMany(mappedBy = "hall", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OneToMany(mappedBy = "layout", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("id ASC")
     private List<VenueTable> tables = new ArrayList<>();
 
@@ -283,27 +283,27 @@ public class Hall extends AuditedEntity {
     }
 
     /** First-class hall sections (dynamic name/price/mode/capacity/geometry). */
-    @OneToMany(mappedBy = "hall", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OneToMany(mappedBy = "layout", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("id ASC")
     private List<Section> sections = new ArrayList<>();
 
     public void addSeat(Seat seat) {
-        seat.setHall(this);
+        seat.setLayout(this);
         this.seats.add(seat);
     }
 
     public void addLayoutObject(LayoutObject layoutObject) {
-        layoutObject.setHall(this);
+        layoutObject.setLayout(this);
         this.layoutObjects.add(layoutObject);
     }
 
     public void addTable(VenueTable table) {
-        table.setHall(this);
+        table.setLayout(this);
         this.tables.add(table);
     }
 
     public void addSection(Section section) {
-        section.setHall(this);
+        section.setLayout(this);
         this.sections.add(section);
     }
 }

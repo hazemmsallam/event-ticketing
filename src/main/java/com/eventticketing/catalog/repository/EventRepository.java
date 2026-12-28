@@ -14,7 +14,7 @@ import java.util.Optional;
 
 public interface EventRepository extends JpaRepository<Event, Long> {
 
-    boolean existsByHallId(Long id);
+    boolean existsByLayoutId(Long id);
 
     List<Event> findByStatusInAndEndAtAfterOrderByStartAtAsc(Collection<EventStatus> statuses, Instant now);
 
@@ -28,6 +28,6 @@ public interface EventRepository extends JpaRepository<Event, Long> {
 
     /** Serialize a GA capacity reduction with reservations for the affected hall only. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select e from Event e where e.hall.id = :hallId order by e.id")
-    List<Event> findByHallForUpdate(Long hallId);
+    @Query("select e from Event e where e.layout.id = :hallId order by e.id")
+    List<Event> findByLayoutForUpdate(Long hallId);
 }

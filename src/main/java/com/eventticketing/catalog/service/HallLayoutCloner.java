@@ -1,6 +1,6 @@
 package com.eventticketing.catalog.service;
 
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.LayoutElement;
 import com.eventticketing.catalog.domain.LayoutObject;
 import com.eventticketing.catalog.domain.Seat;
@@ -19,8 +19,8 @@ import java.util.Map;
 final class HallLayoutCloner {
     private HallLayoutCloner() {}
 
-    static Hall copyOf(Hall source) {
-        Hall copy = new Hall();
+    static HallLayout copyOf(HallLayout source) {
+        HallLayout copy = new HallLayout();
         copy.setName(source.getName());
         copy.setAddress(source.getAddress());
         copy.setCapacity(source.getCapacity());

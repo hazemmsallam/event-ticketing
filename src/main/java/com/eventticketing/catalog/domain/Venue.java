@@ -40,11 +40,11 @@ public class Venue extends AuditedEntity {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "video_ref", columnDefinition = "json")
-    private Hall.VideoRef videoRef;
+    private HallLayout.VideoRef videoRef;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "default_layout_id")
-    private Hall defaultLayout;
+    private HallLayout defaultLayout;
 
     public Long preferredLayoutId() {
         return defaultLayout == null ? id : defaultLayout.getId();

@@ -1,6 +1,6 @@
 package com.eventticketing.catalog.dto;
 
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.SectionBookingMode;
 import com.eventticketing.catalog.domain.SurfaceType;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -13,11 +13,11 @@ import java.util.Map;
 
 /** Layout and presentation data sent to the mobile venue viewer. */
 public sealed interface SeatMapObject permits LayoutObjectResponse, SeatMapObject.SeatingTiers {
-    static List<SeatMapObject> forHall(Hall hall, boolean threeDimensional) {
+    static List<SeatMapObject> forHall(HallLayout hall, boolean threeDimensional) {
         return forHall(hall, threeDimensional, hall.getAppearance());
     }
 
-    static List<SeatMapObject> forHall(Hall hall, boolean threeDimensional, VenueAppearance appearance) {
+    static List<SeatMapObject> forHall(HallLayout hall, boolean threeDimensional, VenueAppearance appearance) {
         List<SeatMapObject> objects = new ArrayList<>();
         hall.getLayoutElements().forEach(item -> objects.add(LayoutObjectResponse.from(item)));
         if (threeDimensional) {

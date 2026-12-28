@@ -18,20 +18,20 @@ import static org.mockito.Mockito.*;
 
 class TicketInventoryServiceTest {
     final EventRepository events = mock(EventRepository.class);
-    final HallRepository halls = mock(HallRepository.class);
+    final HallLayoutRepository halls = mock(HallLayoutRepository.class);
     final SeatRepository seats = mock(SeatRepository.class);
     final BookingRepository bookings = mock(BookingRepository.class);
     final SeatTicketStockRepository stock = mock(SeatTicketStockRepository.class);
     final TicketRepository issued = mock(TicketRepository.class);
     final TicketInventoryService service = new TicketInventoryService(events, halls, seats, bookings, stock, issued, Clock.systemUTC());
     final Event event = new Event();
-    final Hall hall = new Hall();
+    final HallLayout hall = new HallLayout();
 
     @BeforeEach
     void setUp() {
         hall.setId(3L);
         event.setId(2L);
-        event.setHall(hall);
+        event.setLayout(hall);
         for (int i = 1; i <= 2; i++) {
             Section section = new Section();
             section.setId(10L + i);
@@ -46,7 +46,7 @@ class TicketInventoryServiceTest {
         when(events.findById(2L)).thenReturn(Optional.of(event));
         when(events.findByIdForUpdate(2L)).thenReturn(Optional.of(event));
         when(halls.findByIdForUpdate(3L)).thenReturn(Optional.of(hall));
-        when(seats.findByHallIdOrderByRowIndexAscSeatNumberAsc(3L)).thenReturn(hall.getSeats());
+        when(seats.findByLayoutIdOrderByRowIndexAscSeatNumberAsc(3L)).thenReturn(hall.getSeats());
     }
 
     @Test

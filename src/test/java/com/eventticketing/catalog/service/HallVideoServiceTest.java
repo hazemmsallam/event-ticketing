@@ -1,10 +1,10 @@
 package com.eventticketing.catalog.service;
 
 import com.eventticketing.catalog.domain.Event;
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.Organizer;
 import com.eventticketing.catalog.dto.EventResponse;
-import com.eventticketing.catalog.repository.HallRepository;
+import com.eventticketing.catalog.repository.HallLayoutRepository;
 import com.eventticketing.common.exception.BusinessRuleException;
 import com.eventticketing.common.exception.GlobalExceptionHandler;
 import com.eventticketing.common.upload.HallVideoStorage;
@@ -38,14 +38,14 @@ class HallVideoServiceTest {
     private static final String FILE_ID = "a".repeat(32);
     private static final String URL = "/uploads/" + FILE_ID + ".mp4";
     private static final byte[] MP4 = "\0\0\0\020ftypisom\0\0\0\0payload".getBytes(StandardCharsets.US_ASCII);
-    private final Hall hall = new Hall();
+    private final HallLayout hall = new HallLayout();
     private final HallVideoStorage files = mock(HallVideoStorage.class, withSettings().mockMaker(MockMakers.PROXY));
     private HallVideoService service;
     private MockMvc mvc;
 
     @BeforeEach void setup() {
         hall.setId(42L);
-        var halls = mock(HallRepository.class, withSettings().mockMaker(MockMakers.PROXY));
+        var halls = mock(HallLayoutRepository.class, withSettings().mockMaker(MockMakers.PROXY));
         when(halls.findById(42L)).thenReturn(Optional.of(hall));
         when(halls.findByIdForUpdate(42L)).thenReturn(Optional.of(hall));
         service = new HallVideoService(halls, files);
@@ -56,7 +56,7 @@ class HallVideoServiceTest {
     private JsonNode eventHall() {
         var event = new Event();
         event.setOrganizer(new Organizer());
-        event.setHall(hall);
+        event.setLayout(hall);
         JsonNode result = new ObjectMapper().valueToTree(EventResponse.from(event, List.of(), 10));
         return result.get("hall");
     }
@@ -123,7 +123,7 @@ class HallVideoServiceTest {
     }
 
     @Test void invalidUploadNeverDeletesExistingMedia() throws Exception {
-        hall.setVideoRef(new Hall.VideoRef(Hall.VideoRef.Type.SERVICE, FILE_ID));
+        hall.setVideoRef(new HallLayout.VideoRef(HallLayout.VideoRef.Type.SERVICE, FILE_ID));
         var tooLarge = mock(MultipartFile.class, withSettings().mockMaker(MockMakers.PROXY));
         when(tooLarge.getSize()).thenReturn(30L * 1024 * 1024 + 1);
         for (MultipartFile file : List.of(tooLarge, new MockMultipartFile("file", "x.jpg", "video/mp4", MP4),

@@ -1,6 +1,6 @@
 package com.eventticketing.catalog.service;
 
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.dto.SeatMapObject;
 import org.junit.jupiter.api.Test;
 
@@ -8,10 +8,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class LayoutArchitectureTest {
     @Test void templateAndPaletteSurviveCloningAndLegacyTransport() {
-        Hall hall = new Hall();
+        HallLayout hall = new HallLayout();
         hall.resizeCanvas(900, 600);
         hall.configureArchitecture("CULTURE_PALACE", "NIGHT-SILVER");
-        Hall copy = HallLayoutCloner.copyOf(hall);
+        HallLayout copy = HallLayoutCloner.copyOf(hall);
         assertThat(copy.legacyVenueStyle()).isEqualTo("AUDITORIUM-SILVER");
         var data = ((SeatMapObject.SeatingTiers) SeatMapObject.forHall(copy, true).getFirst()).viewerData();
         assertThat(data.architectureTemplate()).isEqualTo("CULTURE_PALACE");
@@ -23,7 +23,7 @@ class LayoutArchitectureTest {
     }
 
     @Test void oldRomanPayloadIsNormalizedAndExplicitTemplateWins() {
-        Hall hall = new Hall();
+        HallLayout hall = new HallLayout();
         hall.configureArchitecture(null, "ROMAN-GOLD");
         assertThat(hall.getArchitectureTemplate()).isEqualTo("ROMAN_THEATRE");
         assertThat(hall.getVenueStyle()).isEqualTo("GOLD-GOLD");

@@ -7,5 +7,5 @@ import java.util.List;
 
 public interface LayoutObjectRepository extends JpaRepository<LayoutObject, Long> {
 
-    List<LayoutObject> findByHallIdOrderByIdAsc(Long hallId);
+    List<LayoutObject> findByLayoutIdOrderByIdAsc(Long hallId);
 }

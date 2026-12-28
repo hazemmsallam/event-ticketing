@@ -84,10 +84,10 @@ public class Event extends BaseEntity {
     @JoinColumn(name = "organizer_id", nullable = false)
     private Organizer organizer;
 
-    /** Pinned layout, including its own section and seat IDs. Use hall.venue() for shared metadata. */
+    /** Pinned layout, including its own section and seat IDs. Use layout.venue() for shared metadata. */
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "layout_id", nullable = false)
-    private Hall hall;
+    private HallLayout layout;
 
     /** Null means the configured server default, independent of venue capacity. */
     @Column(name = "max_tickets_per_booking")
@@ -104,7 +104,7 @@ public class Event extends BaseEntity {
     private VenueAppearance appearance;
 
     public VenueAppearance effectiveAppearance() {
-        return appearance == null ? getHall().getAppearance() : appearance;
+        return appearance == null ? getLayout().getAppearance() : appearance;
     }
 
     /** Activated only by a verified ticket import. Never set by the event edit form. */

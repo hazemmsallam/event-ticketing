@@ -95,7 +95,7 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
     List<Booking> findByEventIdAndStatusAndExpiresAtLessThanEqual(Long eventId, BookingStatus status, Instant time);
 
     // gaLines are left to lazy loading: fetching two bag collections at once is rejected by Hibernate.
-    @EntityGraph(attributePaths = {"event", "event.hall", "bookingSeats", "bookingSeats.seat"})
+    @EntityGraph(attributePaths = {"event", "event.layout", "bookingSeats", "bookingSeats.seat"})
     @Query("""
             select distinct b
             from Booking b

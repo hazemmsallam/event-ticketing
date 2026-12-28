@@ -1,6 +1,6 @@
 # Signed mobile viewer releases
 
-The Android app downloads one manifest per map and checks the SHA-256 digest and length of each requested static asset before handing it to WebView. The app trusts the Ed25519 public keys compiled into Flutter. Event data, API responses, advertisements and video are outside this signature. Older clients do not enforce it.
+The Android app reads a signed manifest from the map bundle or the individual-file compatibility path and checks the SHA-256 digest and length of each requested static asset before handing it to WebView. The app trusts the Ed25519 public keys compiled into Flutter. Event data, API responses, advertisements and video are outside this signature. Older clients do not enforce it.
 
 ## Local test release on Windows
 
@@ -15,6 +15,15 @@ flutter build apk --debug "--dart-define-from-file=$env:LOCALAPPDATA\TicketingVi
 ```
 
 The public file provides `VIEWER_PUBLIC_KEY` (base64 of the raw 32-byte key) and `VIEWER_MIN_VERSION`. Builds without a valid pin cannot run server viewer code. The app remembers the greatest accepted version and payload digest in preferences. Clearing app data resets that record to the compiled minimum. Device time is used for expiry.
+
+## Release registry
+
+[profiles-v1.json](../src/main/resources/venue-viewer/profiles-v1.json) defines the v1 profile names and their ordered asset lists. Maven includes the registry in the backend classpath. [ViewerBundle](../src/main/java/com/eventticketing/catalog/dto/ViewerBundle.java) reads it once for profile selection and download routing. [pack-mobile.cjs](pack-mobile.cjs) uses the same file through [mobile-profiles.cjs](mobile-profiles.cjs). Run release commands from a complete checkout containing both directories.
+
+- Every profile starts with the 2D `plan` assets. Each 3D renderer then appends the shared `scene` modules followed by its specific files.
+- A 2D-only event selects `plan`. Events with 3D available select the exact renderer key for version 1. A missing, legacy or unknown renderer or an unsupported version preserves the null profile fallback.
+- This registry belongs to release engineering. It does not register a signing key or authorize a new mobile asset. The independent signing allowlist in [sign-mobile.cjs](sign-mobile.cjs), backend file routes, gateway policy and client verification remain in effect.
+- Review changes with `node --test viewer/mobile-profiles.test.cjs`, [ViewerBundleTest](../src/test/java/com/eventticketing/catalog/dto/ViewerBundleTest.java) and [ViewerControllerTest](../src/test/java/com/eventticketing/web/mobile/ViewerControllerTest.java). Update the compatibility snapshots deliberately when introducing profiles. Deploy matching backend and bundle releases when the registry changes.
 
 ## Mobile bundles
 

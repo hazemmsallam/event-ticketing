@@ -2,7 +2,7 @@ package com.eventticketing.catalog.service;
 
 import com.eventticketing.catalog.dto.HallResponse;
 import com.eventticketing.catalog.dto.UpdateHallImagesRequest;
-import com.eventticketing.catalog.repository.HallRepository;
+import com.eventticketing.catalog.repository.HallLayoutRepository;
 import com.eventticketing.common.exception.BusinessRuleException;
 import com.eventticketing.common.exception.ResourceNotFoundException;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,10 +21,10 @@ public class HallImageService {
     // Only the canonical, host-independent paths generated from UploadController filenames.
     private static final Pattern UPLOAD = Pattern.compile("/uploads/([a-f0-9]{32}\\.(?:jpg|png|webp|gif))");
 
-    private final HallRepository halls;
+    private final HallLayoutRepository halls;
     private final Path directory;
 
-    public HallImageService(HallRepository halls, @Value("${app.uploads.directory:./uploads}") String directory) {
+    public HallImageService(HallLayoutRepository halls, @Value("${app.uploads.directory:./uploads}") String directory) {
         this.halls = halls;
         this.directory = Path.of(directory).toAbsolutePath().normalize();
     }

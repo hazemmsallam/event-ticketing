@@ -1,6 +1,6 @@
 package com.eventticketing.catalog.dto;
 
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.HallType;
 import com.eventticketing.catalog.domain.SeatNumberingScheme;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -32,7 +32,7 @@ public record HallResponse(
         @JsonInclude(JsonInclude.Include.NON_NULL) StadiumDesign stadiumDesign,
         @JsonInclude(JsonInclude.Include.NON_NULL) HallDesign hallDesign
 ) {
-    public static HallResponse from(Hall hall) {
+    public static HallResponse from(HallLayout hall) {
         // Resolve linked names and physical keys from the layout collections in bulk.
         org.hibernate.Hibernate.initialize(hall.getSurfaces());
         var sections = hall.getSections().stream().map(SectionResponse::from).toList();
@@ -40,7 +40,7 @@ public record HallResponse(
         return from(hall, hall.getSeats().stream().map(SeatResponse::from).toList(), elements, sections);
     }
 
-    public static HallResponse from(Hall h, List<SeatResponse> seats,
+    public static HallResponse from(HallLayout h, List<SeatResponse> seats,
                                     List<LayoutObjectResponse> layoutObjects,
                                     List<SectionResponse> sections) {
         var venue = h.venue();

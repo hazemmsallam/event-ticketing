@@ -1,6 +1,6 @@
 package com.eventticketing.catalog.service;
 
-import com.eventticketing.catalog.domain.Hall;
+import com.eventticketing.catalog.domain.HallLayout;
 import com.eventticketing.catalog.domain.LayoutObject;
 import com.eventticketing.catalog.domain.LayoutObjectType;
 import com.eventticketing.catalog.domain.Seat;
@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class HallLayoutClonerTest {
     @Test
     void rebuildsTableAndChairLinksEvenWhenSectionNamesMatch() {
-        Hall hall = new Hall();
+        HallLayout hall = new HallLayout();
         hall.setId(9L);
         hall.setVersion(3L);
         hall.setSeated(true);
@@ -38,7 +38,7 @@ class HallLayoutClonerTest {
         hall.setLayoutHeight(800);
         hall.setVenueStyle("GOLD-GOLD");
         hall.setImageUrls(List.of("/uploads/hall.jpg"));
-        hall.setVideoRef(new Hall.VideoRef(Hall.VideoRef.Type.YOUTUBE, "example"));
+        hall.setVideoRef(new HallLayout.VideoRef(HallLayout.VideoRef.Type.YOUTUBE, "example"));
         Section left = addSection(hall, 11L);
         Section right = addSection(hall, 12L);
         VenueTable chairless = addTable(hall, left, 21L, 6, "PER_TABLE");
@@ -60,7 +60,7 @@ class HallLayoutClonerTest {
         chair.setRotationDegrees(90);
         hall.addSeat(chair);
 
-        Hall clone = HallLayoutCloner.copyOf(hall);
+        HallLayout clone = HallLayoutCloner.copyOf(hall);
         assertThat(clone.getId()).isNull();
         assertThat(clone.getVersion()).isNull();
         assertThat(clone.isSeated()).isTrue();
@@ -77,12 +77,12 @@ class HallLayoutClonerTest {
         assertThat(clone.getImageUrls()).isEmpty();
         assertThat(clone.getVideoRef()).isNull();
         assertThat(clone.getSections()).hasSize(2).allSatisfy(s -> {
-            assertThat(s.getHall()).isSameAs(clone);
+            assertThat(s.getLayout()).isSameAs(clone);
             assertThat(s.getId()).isNull();
         });
         assertThat(clone.getLayoutObjects()).isEmpty();
         assertThat(clone.getTables()).hasSize(2).allSatisfy(t -> {
-            assertThat(t.getHall()).isSameAs(clone);
+            assertThat(t.getLayout()).isSameAs(clone);
             assertThat(t.getSurface()).isSameAs(clone.surface("@floor"));
             assertThat(t.getId()).isNull();
         });
@@ -90,14 +90,14 @@ class HallLayoutClonerTest {
         assertThat(clone.getTables().getLast().getSection()).isSameAs(clone.getSections().getLast());
         for (int i = 0; i < 2; i++) {
             assertThat(clone.getTables().get(i)).usingRecursiveComparison()
-                    .ignoringFields("id", "hall", "section", "surface").isEqualTo(hall.getTables().get(i));
+                    .ignoringFields("id", "layout", "section", "surface").isEqualTo(hall.getTables().get(i));
         }
         Seat seat = clone.getSeats().getFirst();
-        assertThat(seat.getHall()).isSameAs(clone);
+        assertThat(seat.getLayout()).isSameAs(clone);
         assertThat(seat.getId()).isNull();
         assertThat(seat.getSection()).isSameAs(clone.getSections().getLast());
         assertThat(seat.getTable()).isSameAs(clone.getTables().getLast()).isNotSameAs(table);
-        assertThat(seat).usingRecursiveComparison().ignoringFields("id", "hall", "section", "table").isEqualTo(chair);
+        assertThat(seat).usingRecursiveComparison().ignoringFields("id", "layout", "section", "table").isEqualTo(chair);
         var tables = HallTables.snapshot(clone);
         assertThat(tables.get(table.getTableKey()).chairs()).containsExactly(seat);
         assertThat(tables.get(chairless.getTableKey()).chairs()).isEmpty();
@@ -109,7 +109,7 @@ class HallLayoutClonerTest {
 
     @Test
     void cloningSharedStandPreservesPhysicalKeysButRebuildsEachFareReference() {
-        Hall hall = new Hall();
+        HallLayout hall = new HallLayout();
         var points = new ArrayList<>(List.of(new PointItem(0, 0), new PointItem(240, 0),
                 new PointItem(240, 100), new PointItem(0, 100)));
         var heights = new HashMap<>(Map.of("1", 6));
@@ -125,7 +125,7 @@ class HallLayoutClonerTest {
             hall.addSeat(seat);
         }
 
-        Hall clone = HallLayoutCloner.copyOf(hall);
+        HallLayout clone = HallLayoutCloner.copyOf(hall);
         assertThat(clone.getStands()).containsExactly(stand);
         assertThat(clone.getSeats()).hasSize(2);
         for (int i = 0; i < 2; i++) {
@@ -144,7 +144,7 @@ class HallLayoutClonerTest {
 
     @Test
     void isolatesStagePolygonsAndGeneralAdmissionTerraceHeights() {
-        Hall hall = new Hall();
+        HallLayout hall = new HallLayout();
         List<PointItem> outline = List.of(new PointItem(10, 30), new PointItem(30, 30), new PointItem(10, 10));
         hall.setStagePoints(outline);
         Section terrace = addSection(hall, 3L);
@@ -156,10 +156,10 @@ class HallLayoutClonerTest {
         terrace.setServiceFeePerTicket(new BigDecimal("1.25"));
         terrace.setTiering(new SectionTiering("TERRACE", "INDOOR", 0, 6, 20, Map.of("1", 20, "2", 26)));
 
-        Hall clone = HallLayoutCloner.copyOf(hall);
+        HallLayout clone = HallLayoutCloner.copyOf(hall);
         Section section = clone.getSections().getFirst();
-        assertThat(section).usingRecursiveComparison().ignoringFields("id", "hall", "surface.hall").isEqualTo(terrace);
-        assertThat(section.getSurface().getHall()).isSameAs(clone);
+        assertThat(section).usingRecursiveComparison().ignoringFields("id", "layout", "surface.layout").isEqualTo(terrace);
+        assertThat(section.getSurface().getLayout()).isSameAs(clone);
         assertThat(section.getSurface()).isNotSameAs(terrace.getSurface());
         assertThat(clone.getStagePoints()).isEqualTo(outline);
         clone.getStagePoints().clear();
@@ -172,13 +172,13 @@ class HallLayoutClonerTest {
 
     @Test
     void acceptsAnEmptyPlanAndPreservesUnassignedDraftItems() {
-        Hall hall = new Hall();
+        HallLayout hall = new HallLayout();
         assertThat(HallLayoutCloner.copyOf(hall).getSections()).isEmpty();
         LayoutObject gate = new LayoutObject();
         gate.setObjectType(LayoutObjectType.GATE);
         hall.addLayoutObject(gate);
         hall.addSeat(new Seat());
-        Hall clone = HallLayoutCloner.copyOf(hall);
+        HallLayout clone = HallLayoutCloner.copyOf(hall);
         assertThat(clone.getStagePoints()).isNull();
         assertThat(clone.getSeats().getFirst().getSection()).isNull();
         assertThat(clone.getLayoutObjects().getFirst().getObjectType()).isEqualTo(LayoutObjectType.GATE);
@@ -187,15 +187,15 @@ class HallLayoutClonerTest {
 
     @Test
     void rejectsForeignSectionsInsteadOfSilentlyDroppingTheirLinks() {
-        Hall hall = new Hall();
+        HallLayout hall = new HallLayout();
         addSection(hall, 1L);
         Seat seat = new Seat();
-        seat.setSection(addSection(new Hall(), 2L));
+        seat.setSection(addSection(new HallLayout(), 2L));
         hall.addSeat(seat);
         assertThatThrownBy(() -> HallLayoutCloner.copyOf(hall)).isInstanceOf(BusinessRuleException.class);
     }
 
-    private Section addSection(Hall hall, long id) {
+    private Section addSection(HallLayout hall, long id) {
         Section section = new Section();
         section.setId(id);
         section.setName("VIP");
@@ -205,7 +205,7 @@ class HallLayoutClonerTest {
         return section;
     }
 
-    private VenueTable addTable(Hall hall, Section section, long id, int capacity, String ticketMode) {
+    private VenueTable addTable(HallLayout hall, Section section, long id, int capacity, String ticketMode) {
         VenueTable table = new VenueTable();
         table.setId(id);
         table.setSection(section);
