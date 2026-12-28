@@ -39,8 +39,21 @@ public record UpdateHallSeatsRequest(
         String architectureTemplate,
         /** Choices of the stadium builder. Omitted/null keeps the saved ones while the template stays the same. */
         StadiumDesign stadiumDesign,
-        @Valid HallDesign hallDesign
+        @Valid HallDesign hallDesign,
+        /** One save only. Keys of existing surfaces the operator explicitly agreed to delete. */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+        @jakarta.validation.constraints.Size(max = 500)
+        List<@NotNull @jakarta.validation.constraints.Pattern(regexp = "[A-Za-z0-9:_-]{1,64}") String> confirmedRemovedSurfaceKeys
 ) {
+    public UpdateHallSeatsRequest(Integer width, Integer height, List<SeatEditItem> seats,
+                                  List<LayoutObjectItem> objects, List<SectionItem> sections,
+                                  List<PointItem> stagePoints, String venueStyle, Boolean confirmTableChanges,
+                                  List<StandItem> stands, String architectureTemplate, StadiumDesign stadiumDesign,
+                                  HallDesign hallDesign) {
+        this(width, height, seats, objects, sections, stagePoints, venueStyle, confirmTableChanges, stands,
+                architectureTemplate, stadiumDesign, hallDesign, null);
+    }
+
     public UpdateHallSeatsRequest(Integer width, Integer height, List<SeatEditItem> seats,
                                   List<LayoutObjectItem> objects, List<SectionItem> sections,
                                   List<PointItem> stagePoints, String venueStyle, Boolean confirmTableChanges,

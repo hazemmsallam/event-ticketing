@@ -234,6 +234,45 @@ class ConcurrentBookingIntegrationTest {
     }
 
     @Test
+    void confirmedSurfaceRemovalReleasesTableAndSectionForeignKeysAndRollsBackForLiveSales() {
+        var remove = new UpdateHallSeatsRequest(900, 600, List.of(), List.of(), List.of(),
+                null, null, null, List.of(), null, null, null, List.of("floor"));
+        var chair = new SeatEditItem(null, "D1", "D", 1, 1, 200, 255, 0, 20, 20,
+                "Dining", "dining", null, null, "A", "floor");
+        var draft = hallService.create(new CreateHallRequest("Surface removal", "X", true, null, null, null, null));
+        hallService.updateSeats(draft.id(), new UpdateHallSeatsRequest(900, 600, List.of(chair),
+                List.of(table("A", 180, 1, "INDIVIDUAL_SEATS", "PER_SEAT")), List.of(tableSection()),
+                null, null, null, List.of(BookingLayouts.floor())));
+        hallService.updateSeats(draft.id(), remove);
+        var reopened = hallService.get(draft.id());
+        assertThat(reopened.stands()).isEmpty();
+        assertThat(reopened.sections()).isEmpty();
+        assertThat(reopened.layoutObjects()).isEmpty();
+        assertThat(reopened.seats()).isEmpty();
+        assertThat(reopened.capacity()).isZero();
+
+        var organizer = organizerService.create(new CreateOrganizerRequest(
+                "Live removal", "live-removal@example.com", "+147")).id();
+        var individual = new SeatEditItem(null, "D1", "D", 1, 1, 200, 255, 0, 20, 20,
+                "Dining", "dining", null, null, null, "floor");
+        var live = hallService.updateSeats(draft.id(), new UpdateHallSeatsRequest(900, 600, List.of(individual),
+                List.of(), List.of(tableSection()), null, null, null, List.of(BookingLayouts.floor())));
+        var event = publishedEvent(organizer, live, "Live seats", "30");
+        var originalPricing = eventService.get(event).pricing();
+        assertThat(originalPricing).hasSize(1);
+        assertThatThrownBy(() -> hallService.updateSeats(live.id(), remove))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("published event");
+        assertThat(eventService.get(event).pricing()).isEqualTo(originalPricing);
+        var seatId = live.seats().getFirst().id();
+        assertThat(hallService.get(live.id()).seats().getFirst().id()).isEqualTo(seatId);
+        reservationService.createBooking(new CreateBookingRequest(event, List.of(seatId), null),
+                customer("surface-holder"));
+        assertThatThrownBy(() -> hallService.updateSeats(live.id(), remove))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("bookings");
+        assertThat(hallService.get(live.id()).stands()).hasSize(1);
+    }
+
+    @Test
     void onlyOneBookingWinsTheSameSeat() throws Exception {
         Long organizerId = organizerService.create(
                 new CreateOrganizerRequest("Acme Events", "acme@example.com", "+100")).id();

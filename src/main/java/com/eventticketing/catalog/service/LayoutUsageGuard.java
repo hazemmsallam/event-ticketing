@@ -30,6 +30,9 @@ import java.util.stream.Collectors;
 /** Protects sales, ticket assignments, GA capacities and builder revisions on a layout edit. */
 @lombok.RequiredArgsConstructor
 final class LayoutUsageGuard {
+    static final String SURFACE_DELETE_MISMATCH =
+            "Surface deletion does not match the saved layout. Reload and confirm again.";
+
     private final HallLayoutRepository hallRepository;
     private final LayoutSales sales;
     private final Clock clock;
@@ -166,6 +169,40 @@ final class LayoutUsageGuard {
                 }
             }
         }
+    }
+
+    // Under the layout lock, check the actual deletion diff. A confirmation is not a
+    // general permission to empty the layout, move IDs, or drop a newly added surface.
+    static Set<String> confirmedSurfaceRemovals(HallLayout hall, UpdateHallSeatsRequest request) {
+        var keys = request.confirmedRemovedSurfaceKeys();
+        if (keys == null || keys.isEmpty()) return Set.of();
+        if (request.stands() == null || request.sections() == null) {
+            throw new BusinessRuleException(SURFACE_DELETE_MISMATCH);
+        }
+        var removed = hall.getStands().stream().map(StandItem::key).collect(Collectors.toSet());
+        request.stands().forEach(stand -> removed.remove(stand.key()));
+        if (removed.size() != keys.size() || !removed.equals(new HashSet<>(keys))) {
+            throw new ConflictException(SURFACE_DELETE_MISMATCH);
+        }
+        var keptSections = request.sections().stream().map(SectionItem::id)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        if (hall.getSections().stream().anyMatch(section -> removed.contains(section.surfaceKey())
+                && keptSections.contains(section.getId()))) throw new BusinessRuleException(SURFACE_DELETE_MISMATCH);
+        var keptSeats = request.seats().stream().map(SeatEditItem::id)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        for (Seat seat : hall.getSeats()) {
+            if (removed.contains(seat.getStandKey())) {
+                if (keptSeats.contains(seat.getId())) throw new BusinessRuleException(SURFACE_DELETE_MISMATCH);
+            } else if (request.seats().isEmpty()) {
+                throw new BusinessRuleException("Only delete seats on the confirmed surfaces. Reload and try again.");
+            }
+        }
+        // A missing section on a surviving surface is not covered by an empty save.
+        if (request.seats().isEmpty() && hall.getSections().stream().anyMatch(section ->
+                !removed.contains(section.surfaceKey()) && !keptSections.contains(section.getId()))) {
+            throw new BusinessRuleException(SURFACE_DELETE_MISMATCH);
+        }
+        return removed;
     }
 
     // Clearing the last surface must never allow an empty payload to erase floor inventory.

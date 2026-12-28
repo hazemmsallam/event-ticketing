@@ -280,13 +280,13 @@ final class HallStands {
     }
 
     // New sales zones require prices before they can go on sale, even if no seat ID changed.
-    static void checkLivePrices(HallLayout hall, List<Event> events) {
-        if (hall.getStands().isEmpty()) return;
+    static void checkLivePrices(HallLayout hall, List<Event> events, boolean includeFloor) {
+        if (!includeFloor && hall.getStands().isEmpty()) return;
         for (Event event : events) {
             if (event.getStatus() != EventStatus.PUBLISHED && event.getStatus() != EventStatus.SOLD_OUT) continue;
             var priced = event.getPricing().stream().map(p -> p.getSection().getId()).collect(Collectors.toSet());
             for (var section : hall.getSections()) {
-                if (section.sellable() && (section.surfaceKey() != null || section.getSurface() == null) && !priced.contains(section.getId())) {
+                if (section.sellable() && (includeFloor || section.surfaceKey() != null || section.getSurface() == null) && !priced.contains(section.getId())) {
                     throw new BusinessRuleException("Stand section '" + section.getName()
                             + "' has no price for '" + event.getName() + "'. Use a draft layout or an existing priced section.");
                 }

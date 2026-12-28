@@ -84,6 +84,18 @@ final class SectionEditor {
         entityManager.flush();
     }
 
+    /** Release section FKs after seats, prices and tables, before Hibernate removes the parent surfaces. */
+    void removeSurfaceSections(HallLayout hall, Set<String> removedSurfaces) {
+        if (removedSurfaces.isEmpty()) return;
+        if (hall.getTables().stream().anyMatch(table -> table.getSurface() != null
+                && removedSurfaces.contains(table.getSurface().getKey()))) {
+            throw new BusinessRuleException(LayoutUsageGuard.SURFACE_DELETE_MISMATCH);
+        }
+        if (hall.getSections().removeIf(section -> removedSurfaces.contains(section.surfaceKey()))) {
+            entityManager.flush();
+        }
+    }
+
     /** Reconcile the full section list, detaching seats from removed sections before the flush. */
     Map<String, Section> reconcileSections(HallLayout hall, List<SectionItem> items, List<StandItem> stands,
             Map<Seat, SeatEditItem> seatItems) {

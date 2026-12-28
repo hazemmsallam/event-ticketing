@@ -27,6 +27,7 @@ import com.eventticketing.catalog.repository.EventPricingRepository;
 import com.eventticketing.catalog.repository.EventRepository;
 import com.eventticketing.catalog.repository.HallLayoutRepository;
 import com.eventticketing.common.exception.BusinessRuleException;
+import com.eventticketing.common.exception.ConflictException;
 import com.eventticketing.reservation.repository.BookingRepository;
 import com.eventticketing.reservation.repository.BookingSeatRepository;
 import com.eventticketing.reservation.repository.SeatTicketStockRepository;
@@ -36,6 +37,7 @@ import jakarta.validation.Validation;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockMakers;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -321,6 +323,14 @@ class HallServiceTest {
     private static final StandItem CLEARED_BALCONY = new StandItem(BALCONY.key(), BALCONY.name(), BALCONY.points(),
             BALCONY.tiering(), BALCONY.type(), BALCONY.steps(), true);
 
+    private static final StandItem SIDE = new StandItem("side", "Side", strip(220, 340), REAR.tiering(), REAR.type(), 4);
+
+    private static UpdateHallSeatsRequest removeSurfaces(List<String> confirmed, List<StandItem> remaining,
+                                                        SectionItem... sections) {
+        return new UpdateHallSeatsRequest(800, 600, List.of(), List.of(), List.of(sections),
+                null, null, null, remaining, null, null, null, confirmed);
+    }
+
     private HallResponse createSeatedBalcony() {
         service.create(new CreateHallRequest("Theatre", null, true, 1, 1, null, null));
         return service.updateSeats(1L, new UpdateHallSeatsRequest(800, 600,
@@ -344,30 +354,130 @@ class HallServiceTest {
         assertThat(cleared.capacity()).isZero();
     }
 
-    @Test
-    void onePublishedEventPreventsExplicitlyClearingTheLastSeatedStand() {
+    @ParameterizedTest
+    @EnumSource(value = EventStatus.class, names = {"PUBLISHED", "SOLD_OUT"})
+    void oneLiveEventPreventsClearingOrRemovingTheLastSeatedStand(EventStatus status) {
         var seated = createSeatedBalcony();
         var live = new Event();
-        live.setStatus(EventStatus.PUBLISHED);
+        live.setStatus(status);
         when(events.findByLayoutForUpdate(1L)).thenReturn(List.of(new Event(), live));
 
         assertThatThrownBy(() -> saveZones(CLEARED_BALCONY))
                 .isInstanceOf(BusinessRuleException.class).hasMessage("An empty layout cannot replace existing seats.");
         assertThat(service.get(1L)).isEqualTo(seated);
+        assertThatThrownBy(() -> service.updateSeats(1L, removeSurfaces(List.of("rear"), List.of())))
+                .isInstanceOf(BusinessRuleException.class);
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void explicitlyClearingAStandStillProtectsImportedAndBookedSeats(boolean imported) {
+    void explicitlyClearingOrRemovingAStandStillProtectsImportedAndBookedSeats(boolean imported) {
         var seated = createSeatedBalcony();
         if (imported) when(stock.protectedSeatIds(1L)).thenReturn(Set.of(20L));
         else when(bookedSeats.findBookedSeatIds(List.of(20L))).thenReturn(List.of(20L));
 
+        String message = imported ? "Cannot delete seats with imported tickets."
+                : "Cannot delete seats that have bookings: A1.";
         assertThatThrownBy(() -> saveZones(CLEARED_BALCONY))
-                .isInstanceOf(BusinessRuleException.class)
-                .hasMessage(imported ? "Cannot delete seats with imported tickets."
-                        : "Cannot delete seats that have bookings: A1.");
+                .isInstanceOf(BusinessRuleException.class).hasMessage(message);
+        assertThatThrownBy(() -> service.updateSeats(1L, removeSurfaces(List.of("rear"), List.of())))
+                .isInstanceOf(BusinessRuleException.class).hasMessage(message);
         assertThat(service.get(1L)).isEqualTo(seated);
+    }
+
+    @Test
+    void deletingTheLastSurfaceRequiresAnExactConfirmationThatExpiresAfterRemoval() {
+        var seated = createSeatedBalcony();
+        when(events.findByLayoutForUpdate(1L)).thenReturn(List.of(new Event()));
+        for (var invalid : List.of(removeSurfaces(null, List.of()), removeSurfaces(List.of(), List.of()),
+                removeSurfaces(List.of("rear"), null),
+                removeSurfaces(List.of("rear", "unknown"), List.of()),
+                removeSurfaces(List.of("rear"), List.of(BALCONY)))) {
+            assertThatThrownBy(() -> service.updateSeats(1L, invalid))
+                    .as("confirmed %s, remaining %s", invalid.confirmedRemovedSurfaceKeys(), invalid.stands())
+                    .isInstanceOfAny(BusinessRuleException.class, ConflictException.class);
+            assertThat(service.get(1L)).isEqualTo(seated);
+        }
+
+        var removal = removeSurfaces(List.of("rear"), List.of());
+        var saved = service.updateSeats(1L, removal);
+        assertThat(saved.stands()).isEmpty();
+        assertThat(service.surfaces(1L)).isEmpty();
+        assertThat(saved.seats()).isEmpty();
+        assertThat(saved.sections()).isEmpty();
+        assertThat(saved.capacity()).isZero();
+        assertThatThrownBy(() -> service.updateSeats(1L, removal))
+                .isInstanceOfAny(BusinessRuleException.class, ConflictException.class);
+    }
+
+    @Test
+    void confirmingOneRemovalCannotDeleteAnotherStandOrClearItsSeats() {
+        createStandGrid();
+        var seated = service.updateSeats(1L, new UpdateHallSeatsRequest(800, 600,
+                List.of(standSeat(1, false, "rear", 110), standSeat(2, true, "side", 240)),
+                List.of(), FARES, null, null, null, List.of(BALCONY, SIDE)));
+        assertThatThrownBy(() -> service.updateSeats(1L, removeSurfaces(List.of("rear"), List.of())))
+                .isInstanceOfAny(BusinessRuleException.class, ConflictException.class);
+        assertThatThrownBy(() -> service.updateSeats(1L, removeSurfaces(List.of("rear"), List.of(SIDE))))
+                .isInstanceOfAny(BusinessRuleException.class, ConflictException.class);
+        assertThatThrownBy(() -> service.updateSeats(1L, removeSurfaces(List.of("rear"), List.of(SIDE), FARES.get(1))))
+                .isInstanceOfAny(BusinessRuleException.class, ConflictException.class);
+        assertThat(service.get(1L)).isEqualTo(seated);
+        var removed = service.updateSeats(1L, removeSurfaces(List.of("side", "rear"), List.of()));
+        assertThat(removed.stands()).isEmpty();
+        assertThat(removed.capacity()).isZero();
+    }
+
+    private static SectionItem sideZone(Long id, SectionBookingMode mode) {
+        return new SectionItem(id, "Side", mode, mode == SectionBookingMode.GENERAL_ADMISSION ? 85 : null,
+                SectionShape.POLYGON, SIDE.points(), null, null, "side", null, null, SIDE.key());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = SectionBookingMode.class, names = {"EMPTY", "GENERAL_ADMISSION"})
+    void removingTheLastChairsKeepsAnEmptyZoneOrPricedAdmissionOnAnotherSurface(SectionBookingMode mode) {
+        service.create(new CreateHallRequest("Theatre", null, true, 1, 1, null, null));
+        service.updateSeats(1L, new UpdateHallSeatsRequest(800, 600,
+                List.of(standSeat(1, false, "rear", 110)), List.of(),
+                List.of(outlinedFare(false, List.of()), sideZone(null, mode)),
+                null, null, null, List.of(BALCONY, SIDE)));
+        var side = service.getEntity(1L).getSections().getLast();
+        side.setId(11L);
+        if (mode == SectionBookingMode.GENERAL_ADMISSION) {
+            var live = new Event();
+            live.setStatus(EventStatus.PUBLISHED);
+            live.addPricing(new com.eventticketing.catalog.domain.EventPricing(side, java.math.BigDecimal.TEN));
+            when(events.findByLayoutForUpdate(1L)).thenReturn(List.of(live));
+        }
+
+        var retained = sideZone(11L, mode);
+        assertThatThrownBy(() -> service.updateSeats(1L, removeSurfaces(null, List.of(SIDE), retained)))
+                .isInstanceOf(BusinessRuleException.class);
+        var saved = service.updateSeats(1L, removeSurfaces(List.of("rear"), List.of(SIDE), retained));
+        assertThat(saved.stands()).containsExactly(SIDE);
+        assertThat(saved.seats()).isEmpty();
+        assertThat(saved.sections()).singleElement().satisfies(zone -> {
+            assertThat(zone.id()).isEqualTo(11L);
+            assertThat(zone.surfaceKey()).isEqualTo(SIDE.key());
+            assertThat(zone.bookingMode()).isEqualTo(mode);
+        });
+        assertThat(saved.capacity()).isEqualTo(mode == SectionBookingMode.GENERAL_ADMISSION ? 85 : 0);
+    }
+
+    @Test
+    void deletingTheLastAdmissionSurfaceStillRequiresAnUnbookedSection() {
+        service.create(new CreateHallRequest("Theatre", null, true, 1, 1, null, null));
+        var admission = saveZones(BALCONY, zone(10L, "Upper", 85, BALCONY.points()));
+        var removal = removeSurfaces(List.of("rear"), List.of());
+        when(bookings.findBookedSectionIds(List.of(10L))).thenReturn(List.of(10L));
+        assertThatThrownBy(() -> service.updateSeats(1L, removal))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("bookings");
+        assertThat(service.get(1L)).isEqualTo(admission);
+
+        when(bookings.findBookedSectionIds(List.of(10L))).thenReturn(List.of());
+        var removed = service.updateSeats(1L, removal);
+        assertThat(removed.stands()).isEmpty();
+        assertThat(removed.capacity()).isZero();
     }
 
     private static SectionItem surfaceGa(String key) {

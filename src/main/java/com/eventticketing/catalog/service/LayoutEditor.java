@@ -50,7 +50,8 @@ final class LayoutEditor {
         var sections = new SectionEditor(sales, eventPricingRepository, entityManager);
         var layout = lockAndSnapshot(id, request);
         var hall = layout.hall();
-        guardInventory(layout, request);
+        var removedSurfaces = LayoutUsageGuard.confirmedSurfaceRemovals(hall, request);
+        guardInventory(layout, request, !removedSurfaces.isEmpty());
         configureCanvas(hall, request);
 
         var seats = new SeatEditor(guard, entityManager);
@@ -58,10 +59,11 @@ final class LayoutEditor {
         // A query can flush new seats before their sections exist. Resolve removals first.
         if (request.sections() != null) sections.releaseRemovedSections(hall, request.sections(), layout.affected());
         removeOmittedTables(layout, request, changes, entityManager);
+        sections.removeSurfaceSections(hall, removedSurfaces);
 
         var seatItems = seats.apply(hall, request, changes);
         applySectionsAndObjects(layout, request, sections, seatItems);
-        validateAndRecomputeCapacity(layout, request);
+        validateAndRecomputeCapacity(layout, request, !removedSurfaces.isEmpty());
         reconcileFloorAndFlush(hall, entityManager);
         return HallResponse.from(hall);
     }
@@ -100,7 +102,7 @@ final class LayoutEditor {
         return new LockedLayout(hall, affected, assigned, reductions, previousTables, tableGuard);
     }
 
-    private void guardInventory(LockedLayout layout, UpdateHallSeatsRequest request) {
+    private void guardInventory(LockedLayout layout, UpdateHallSeatsRequest request, boolean removingSurfaces) {
         var hall = layout.hall();
         if (request.sections() != null) {
             guard.validateSections(hall, request, layout.admissionReductions(),
@@ -110,7 +112,7 @@ final class LayoutEditor {
         // to capacity-only terraces or chairless tables still runs all seat protection checks.
         boolean clearing = LayoutUsageGuard.clearsSurfaceInventory(hall, request)
                 && layout.affected().stream().allMatch(e -> e.getStatus() == EventStatus.DRAFT);
-        if (clearing || !request.seats().isEmpty()) return;
+        if (clearing || removingSurfaces || !request.seats().isEmpty()) return;
         if (!hall.getSeats().isEmpty() && !LayoutUsageGuard.replacesWithTerraces(hall, request)
                 && !HallTables.explicitChairlessTable(request.layoutObjects(), layout.previousTables())) {
             throw new BusinessRuleException("An empty layout cannot replace existing seats.");
@@ -166,7 +168,7 @@ final class LayoutEditor {
         if (request.sections() != null) HallStands.promoteLegacy(hall);
     }
 
-    private void validateAndRecomputeCapacity(LockedLayout layout, UpdateHallSeatsRequest request) {
+    private void validateAndRecomputeCapacity(LockedLayout layout, UpdateHallSeatsRequest request, boolean removingSurfaces) {
         var hall = layout.hall();
         for (VenueTable table : hall.getTables()) {
             if (table.getSection() == null || table.getSurface() == null || table.getSurface().getType() != SurfaceType.FLAT)
@@ -174,10 +176,14 @@ final class LayoutEditor {
         }
         HallStands.validate(hall);
         RoomBounds.validate(hall);
-        HallStands.checkLivePrices(hall, layout.affected());
+        HallStands.checkLivePrices(hall, layout.affected(), removingSurfaces);
         long chairlessPlaces = HallTables.validate(hall, layout.previousTables(), request.layoutObjects());
         LayoutRules.validateAssignmentPositions(hall);
         LayoutRules.recomputeCapacity(hall, chairlessPlaces);
+        if (removingSurfaces && hall.getCapacity() == 0 && layout.affected().stream()
+                .anyMatch(e -> e.getStatus() == EventStatus.PUBLISHED || e.getStatus() == EventStatus.SOLD_OUT)) {
+            throw new BusinessRuleException("A published event must keep a bookable section. Keep capacity or use another layout.");
+        }
         if (layout.tableGuard() != null) {
             layout.tableGuard().check(hall, layout.previousTables(), Boolean.TRUE.equals(request.confirmTableChanges()));
         }

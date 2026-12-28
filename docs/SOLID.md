@@ -55,6 +55,16 @@ Event → Booking → seat lines / table lines / GA quantities
 
 The four new [HallServiceTest](../src/test/java/com/eventticketing/catalog/service/HallServiceTest.java) cases ran against both implementations. The complete post-cleanup Java 25 suite passed 310 tests with no skips. The 13 normalized booking snapshots matched the SOLID baseline byte for byte. Use the baseline from `c01a7b9` for this comparison.
 
+### Deleting saved surfaces
+
+Deleting the last seated surface used to send the same empty seat list as a broken editor. The optional `confirmedRemovedSurfaceKeys` field in [UpdateHallSeatsRequest](../src/main/java/com/eventticketing/catalog/dto/UpdateHallSeatsRequest.java) distinguishes an intentional removal on `PUT /api/halls/{id}/seats`. A client removing the saved surface `hall-rear` sends `"confirmedRemovedSurfaceKeys": ["hall-rear"]` alongside the full desired stands, sections, seats and objects. Omit the field for normal saves. It is never stored. No schema migration is needed.
+
+1. After locking, [LayoutUsageGuard](../src/main/java/com/eventticketing/catalog/service/LayoutUsageGuard.java) compares the keys against the saved stands missing from the request. Unknown, duplicate, still-present or missing keys cause a 409. Incomplete or inconsistent content causes a 422. The implicit floor is excluded. Old clients keep the existing empty-save safeguards and conversion rules.
+2. When seats become empty, every previous chair must belong to a confirmed surface and every section on a surviving surface must retain its ID. A removed surface cannot donate its seat or section IDs to a replacement. The regular checks for bookings, admission sales, imported tickets and table use still run.
+3. After releasing dependent seats, prices and tables, [SectionEditor.removeSurfaceSections](../src/main/java/com/eventticketing/catalog/service/SectionEditor.java) flushes removed sections before their parent surfaces. The existing transaction covers every flush. A published or sold-out event must retain positive capacity and prices for its remaining sellable sections, including any on the floor. Failure rolls back the changes.
+
+[HallServiceTest](../src/test/java/com/eventticketing/catalog/service/HallServiceTest.java) covers confirmations, protected seats and surviving sections. [ConcurrentBookingIntegrationTest](../src/test/java/com/eventticketing/reservation/ConcurrentBookingIntegrationTest.java) exercises MySQL constraints, reloading an empty layout, rollback of event prices and the subsequent booking of the original chair.
+
 ## Viewer delivery and signing
 
 - [ViewerBundle](../src/main/java/com/eventticketing/catalog/dto/ViewerBundle.java) and [the Node profile reader](../viewer/mobile-profiles.cjs) consume [profiles-v1.json](../src/main/resources/venue-viewer/profiles-v1.json). Both [the packer](../viewer/pack-mobile.cjs) and the server need the registry. The independent [signer](../viewer/sign-mobile.cjs) restricts which assets are eligible.
