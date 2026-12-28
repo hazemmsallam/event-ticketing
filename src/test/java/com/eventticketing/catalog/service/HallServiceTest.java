@@ -318,6 +318,58 @@ class HallServiceTest {
     private static final StandItem BALCONY = new StandItem("rear", "Balcony", REAR.points(), REAR.tiering(),
             com.eventticketing.catalog.domain.SurfaceType.CURVED_TIERED, 4);
 
+    private static final StandItem CLEARED_BALCONY = new StandItem(BALCONY.key(), BALCONY.name(), BALCONY.points(),
+            BALCONY.tiering(), BALCONY.type(), BALCONY.steps(), true);
+
+    private HallResponse createSeatedBalcony() {
+        service.create(new CreateHallRequest("Theatre", null, true, 1, 1, null, null));
+        return service.updateSeats(1L, new UpdateHallSeatsRequest(800, 600,
+                List.of(standSeat(1, false, "rear", 110)), List.of(), List.of(outlinedFare(false, List.of())),
+                null, null, null, List.of(BALCONY)));
+    }
+
+    @Test
+    void clearingTheLastSeatedStandRequiresExplicitIntentAndKeepsItsStructure() {
+        var seated = createSeatedBalcony();
+        when(events.findByLayoutForUpdate(1L)).thenReturn(List.of(new Event()));
+
+        assertThatThrownBy(() -> saveZones(BALCONY))
+                .isInstanceOf(BusinessRuleException.class).hasMessage("An empty layout cannot replace existing seats.");
+        assertThat(service.get(1L)).isEqualTo(seated);
+
+        var cleared = saveZones(CLEARED_BALCONY);
+        assertThat(cleared.stands()).containsExactly(BALCONY);
+        assertThat(cleared.seats()).isEmpty();
+        assertThat(cleared.sections()).isEmpty();
+        assertThat(cleared.capacity()).isZero();
+    }
+
+    @Test
+    void onePublishedEventPreventsExplicitlyClearingTheLastSeatedStand() {
+        var seated = createSeatedBalcony();
+        var live = new Event();
+        live.setStatus(EventStatus.PUBLISHED);
+        when(events.findByLayoutForUpdate(1L)).thenReturn(List.of(new Event(), live));
+
+        assertThatThrownBy(() -> saveZones(CLEARED_BALCONY))
+                .isInstanceOf(BusinessRuleException.class).hasMessage("An empty layout cannot replace existing seats.");
+        assertThat(service.get(1L)).isEqualTo(seated);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void explicitlyClearingAStandStillProtectsImportedAndBookedSeats(boolean imported) {
+        var seated = createSeatedBalcony();
+        if (imported) when(stock.protectedSeatIds(1L)).thenReturn(Set.of(20L));
+        else when(bookedSeats.findBookedSeatIds(List.of(20L))).thenReturn(List.of(20L));
+
+        assertThatThrownBy(() -> saveZones(CLEARED_BALCONY))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessage(imported ? "Cannot delete seats with imported tickets."
+                        : "Cannot delete seats that have bookings: A1.");
+        assertThat(service.get(1L)).isEqualTo(seated);
+    }
+
     private static SectionItem surfaceGa(String key) {
         return new SectionItem(null, "Upper", SectionBookingMode.GENERAL_ADMISSION, 85, null, List.of(),
                 null, null, "ga", null, null, key);

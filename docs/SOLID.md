@@ -43,6 +43,18 @@ Event → Booking → seat lines / table lines / GA quantities
 | Error propagation | [BusinessRuleException](../src/main/java/com/eventticketing/common/exception/BusinessRuleException.java), [ApiError](../src/main/java/com/eventticketing/common/exception/ApiError.java), [GlobalExceptionHandler](../src/main/java/com/eventticketing/common/exception/GlobalExceptionHandler.java) | `code` is optional. Only the table-confirmation rule emits `TABLE_CHANGE_CONFIRMATION_REQUIRED`. The matching admin forwards 422 and `X-Ticketing-Error-Code`. A confirmed retry must still pass the guards. |
 | Architecture regression checks | [ServiceBoundaryTest](../src/test/java/com/eventticketing/architecture/ServiceBoundaryTest.java), [ApiErrorContractTest](../src/test/java/com/eventticketing/common/exception/ApiErrorContractTest.java), [ConcurrentBookingIntegrationTest](../src/test/java/com/eventticketing/reservation/ConcurrentBookingIntegrationTest.java) | Protect persistence mappings, facade dependencies, propagation, optional error codes and concurrent operations. |
 
+## Layout save sequence
+
+[LayoutEditor.updateSeats](../src/main/java/com/eventticketing/catalog/service/LayoutEditor.java) runs inside the existing HallService transaction. The cleanup keeps the HTTP contract, schema and lock order unchanged. A missing optional collection and an explicitly empty collection still have different meanings.
+
+1. `lockAndSnapshot` locks affected events when required before locking the layout. It captures assigned seats, admission reductions, existing tables and their usage before any managed entity is mutated. The private LockedLayout record carries those values through the save.
+2. `guardInventory` validates section changes and prevents accidental inventory removal. Draft conversions still go through protection checks for imported and booked chairs. `configureCanvas` applies the submitted canvas settings.
+3. `SeatEditor.prepare` calculates the diff. Release dependencies of removed sections before applying new seats. `removeOmittedTables` handles dependent links and flush ordering for deleted tables.
+4. `SeatEditor.apply` applies seat changes. `applySectionsAndObjects` resolves sections, checks surface membership, reconciles objects and attaches table chairs.
+5. `validateAndRecomputeCapacity` checks boundaries, prices, tables, assignment positions and capacity, then runs the live table guard. `reconcileFloorAndFlush` flushes dependent foreign keys before pruning a saved implicit floor and flushes again before mapping the response. These flushes stay inside the original transaction.
+
+The four new [HallServiceTest](../src/test/java/com/eventticketing/catalog/service/HallServiceTest.java) cases ran against both implementations. The complete post-cleanup Java 25 suite passed 310 tests with no skips. The 13 normalized booking snapshots matched the SOLID baseline byte for byte. Use the baseline from `c01a7b9` for this comparison.
+
 ## Viewer delivery and signing
 
 - [ViewerBundle](../src/main/java/com/eventticketing/catalog/dto/ViewerBundle.java) and [the Node profile reader](../viewer/mobile-profiles.cjs) consume [profiles-v1.json](../src/main/resources/venue-viewer/profiles-v1.json). Both [the packer](../viewer/pack-mobile.cjs) and the server need the registry. The independent [signer](../viewer/sign-mobile.cjs) restricts which assets are eligible.

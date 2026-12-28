@@ -8,6 +8,7 @@ import com.eventticketing.catalog.domain.LayoutSurface;
 import com.eventticketing.catalog.domain.Seat;
 import com.eventticketing.catalog.domain.Section;
 import com.eventticketing.catalog.domain.SectionBookingMode;
+import com.eventticketing.catalog.domain.SurfaceType;
 import com.eventticketing.catalog.domain.VenueTable;
 import com.eventticketing.catalog.dto.HallResponse;
 import com.eventticketing.catalog.dto.LayoutObjectItem;
@@ -42,10 +43,32 @@ final class LayoutEditor {
     private final LayoutUsageGuard guard;
     private final ArchitecturePolicy architecture;
 
+    private record LockedLayout(HallLayout hall, List<Event> affected, Set<Long> assignedSeats,
+            Set<Long> admissionReductions, Map<String, HallTables.Table> previousTables, TableEditGuard tableGuard) {}
+
     HallResponse updateSeats(Long id, UpdateHallSeatsRequest request, EntityManager entityManager) {
+        var sections = new SectionEditor(sales, eventPricingRepository, entityManager);
+        var layout = lockAndSnapshot(id, request);
+        var hall = layout.hall();
+        guardInventory(layout, request);
+        configureCanvas(hall, request);
+
+        var seats = new SeatEditor(guard, entityManager);
+        var changes = seats.prepare(hall, request, layout.assignedSeats());
+        // A query can flush new seats before their sections exist. Resolve removals first.
+        if (request.sections() != null) sections.releaseRemovedSections(hall, request.sections(), layout.affected());
+        removeOmittedTables(layout, request, changes, entityManager);
+
+        var seatItems = seats.apply(hall, request, changes);
+        applySectionsAndObjects(layout, request, sections, seatItems);
+        validateAndRecomputeCapacity(layout, request);
+        reconcileFloorAndFlush(hall, entityManager);
+        return HallResponse.from(hall);
+    }
+
+    private LockedLayout lockAndSnapshot(Long id, UpdateHallSeatsRequest request) {
         // Serialize changes to existing seat numbers with new bookings. Take
         // event locks before the hall lock, in the same order as ticket imports.
-        var sections = new SectionEditor(sales, eventPricingRepository, entityManager);
         var reductions = guard.admissionReductions(id, request.sections());
         boolean editsExistingSeats = request.seats().stream().anyMatch(item -> item.id() != null);
         boolean submitsTables = request.layoutObjects() != null
@@ -74,60 +97,65 @@ final class LayoutEditor {
         }
         var guarded = hasTables ? affected.stream().filter(guard::usesTableLayout).toList() : List.<Event>of();
         var tableGuard = guarded.isEmpty() ? null : TableEditGuard.snapshot(hall, guarded, assigned, sales, clock.instant());
+        return new LockedLayout(hall, affected, assigned, reductions, previousTables, tableGuard);
+    }
+
+    private void guardInventory(LockedLayout layout, UpdateHallSeatsRequest request) {
+        var hall = layout.hall();
         if (request.sections() != null) {
-            guard.validateSections(hall, request, reductions, affected.stream().map(Event::getId).toList());
+            guard.validateSections(hall, request, layout.admissionReductions(),
+                    layout.affected().stream().map(Event::getId).toList());
         }
         // Empty requests cannot erase a populated room. A deliberate conversion
         // to capacity-only terraces or chairless tables still runs all seat protection checks.
-        boolean clearing = LayoutUsageGuard.clearsSurfaceInventory(hall, request) && affected.stream().allMatch(e -> e.getStatus() == EventStatus.DRAFT);
-        if (!clearing && request.seats().isEmpty() && !hall.getSeats().isEmpty() && !LayoutUsageGuard.replacesWithTerraces(hall, request)
-                && !HallTables.explicitChairlessTable(request.layoutObjects(), previousTables)) {
+        boolean clearing = LayoutUsageGuard.clearsSurfaceInventory(hall, request)
+                && layout.affected().stream().allMatch(e -> e.getStatus() == EventStatus.DRAFT);
+        if (clearing || !request.seats().isEmpty()) return;
+        if (!hall.getSeats().isEmpty() && !LayoutUsageGuard.replacesWithTerraces(hall, request)
+                && !HallTables.explicitChairlessTable(request.layoutObjects(), layout.previousTables())) {
             throw new BusinessRuleException("An empty layout cannot replace existing seats.");
         }
-        if (!clearing && request.seats().isEmpty() && request.sections() != null
+        if (request.sections() != null
                 && request.sections().stream().noneMatch(item -> item.bookingMode() == SectionBookingMode.GENERAL_ADMISSION)
                 && hall.getSections().stream().anyMatch(section -> TieredSeating.isTerrace(section.getTiering())
                         || section.surfaceKey() != null && section.getBookingMode() == SectionBookingMode.GENERAL_ADMISSION)) {
             throw new BusinessRuleException("An empty layout cannot replace existing terraces.");
         }
+    }
 
-        int canvasWidth = request.layoutWidth();
-        int canvasHeight = request.layoutHeight();
-        configureCanvas(hall, request, canvasWidth, canvasHeight);
-
-        var seats = new SeatEditor(guard, entityManager);
-        var changes = seats.prepare(hall, request, assigned);
-
-        // Every query flushes first, and a new seat has no section until the new sections are ready:
-        // ask about removed sections while the layout still holds saved seats only.
-        if (request.sections() != null) sections.releaseRemovedSections(hall, request.sections(), affected);
-        if (request.layoutObjects() != null && !hall.getTables().isEmpty()) {
-            // Free unique table keys and dependent foreign keys before replacing sections.
-            var retained = request.layoutObjects().stream()
-                    .filter(item -> item.objectType() == null || item.objectType() == LayoutObjectType.TABLE)
-                    .map(LayoutObjectItem::id).filter(Objects::nonNull).collect(Collectors.toSet());
-            var removed = hall.getTables().stream().filter(t -> !retained.contains(t.getId())).collect(Collectors.toSet());
-            if (!removed.isEmpty()) {
-                if (tableGuard != null) previousTables.values().stream()
-                        .filter(t -> removed.contains(t.object())).forEach(tableGuard::checkRemoval);
-                for (var item : request.seats()) {
-                    Seat seat = changes.existing().get(item.id());
-                    if (seat == null || !removed.contains(seat.getTable())) continue;
-                    if (item.tableKey() == null) {
-                        throw new BusinessRuleException("Detach the chairs before removing their table.");
-                    }
-                    seat.setTable(null);
-                }
-                hall.getTables().removeAll(removed);
-                entityManager.flush();
-            }
+    private void removeOmittedTables(LockedLayout layout, UpdateHallSeatsRequest request,
+            SeatEditor.Changes changes, EntityManager entityManager) {
+        var hall = layout.hall();
+        if (request.layoutObjects() == null || hall.getTables().isEmpty()) return;
+        // Free unique table keys and dependent foreign keys before replacing sections.
+        var retained = request.layoutObjects().stream()
+                .filter(item -> item.objectType() == null || item.objectType() == LayoutObjectType.TABLE)
+                .map(LayoutObjectItem::id).filter(Objects::nonNull).collect(Collectors.toSet());
+        var removed = hall.getTables().stream().filter(t -> !retained.contains(t.getId())).collect(Collectors.toSet());
+        if (removed.isEmpty()) return;
+        if (layout.tableGuard() != null) {
+            layout.previousTables().values().stream()
+                    .filter(t -> removed.contains(t.object())).forEach(layout.tableGuard()::checkRemoval);
         }
+        for (var item : request.seats()) {
+            Seat seat = changes.existing().get(item.id());
+            if (seat == null || !removed.contains(seat.getTable())) continue;
+            if (item.tableKey() == null) {
+                throw new BusinessRuleException("Detach the chairs before removing their table.");
+            }
+            seat.setTable(null);
+        }
+        hall.getTables().removeAll(removed);
+        entityManager.flush();
+    }
 
-        var seatItems = seats.apply(hall, request, changes);
-
-        var sectionsByKey = assignSections(hall, request, sections, seatItems, assigned);
+    private void applySectionsAndObjects(LockedLayout layout, UpdateHallSeatsRequest request,
+            SectionEditor sections, Map<Seat, SeatEditItem> seatItems) {
+        var hall = layout.hall();
+        var sectionsByKey = assignSections(hall, request, sections, seatItems, layout.assignedSeats());
         if (request.layoutObjects() != null) {
-            LayoutElementEditor.reconcileLayoutObjects(hall, request.layoutObjects(), sectionsByKey, canvasWidth, canvasHeight);
+            LayoutElementEditor.reconcileLayoutObjects(hall, request.layoutObjects(), sectionsByKey,
+                    request.layoutWidth(), request.layoutHeight());
         }
         seatItems.forEach((seat, item) -> {
             if (seat.getSection() == null) throw new BusinessRuleException("Choose a section for seat " + seat.getLabel() + ".");
@@ -136,20 +164,26 @@ final class LayoutEditor {
         });
         HallTables.assignChairs(hall, seatItems);
         if (request.sections() != null) HallStands.promoteLegacy(hall);
+    }
+
+    private void validateAndRecomputeCapacity(LockedLayout layout, UpdateHallSeatsRequest request) {
+        var hall = layout.hall();
         for (VenueTable table : hall.getTables()) {
-            if (table.getSection() == null || table.getSurface() == null || table.getSurface().getType() != com.eventticketing.catalog.domain.SurfaceType.FLAT)
+            if (table.getSection() == null || table.getSurface() == null || table.getSurface().getType() != SurfaceType.FLAT)
                 throw new BusinessRuleException("Choose a section on a flat surface for every table.");
         }
         HallStands.validate(hall);
         RoomBounds.validate(hall);
-        HallStands.checkLivePrices(hall, affected);
-        long chairlessPlaces = HallTables.validate(hall, previousTables, request.layoutObjects());
+        HallStands.checkLivePrices(hall, layout.affected());
+        long chairlessPlaces = HallTables.validate(hall, layout.previousTables(), request.layoutObjects());
         LayoutRules.validateAssignmentPositions(hall);
         LayoutRules.recomputeCapacity(hall, chairlessPlaces);
-        if (tableGuard != null) {
-            tableGuard.check(hall, previousTables, Boolean.TRUE.equals(request.confirmTableChanges()));
+        if (layout.tableGuard() != null) {
+            layout.tableGuard().check(hall, layout.previousTables(), Boolean.TRUE.equals(request.confirmTableChanges()));
         }
+    }
 
+    private void reconcileFloorAndFlush(HallLayout hall, EntityManager entityManager) {
         // Resolve physical membership before pruning the implicit floor. Hibernate
         // must flush child FK changes before orphan removal of an existing floor.
         if (hall.getSurfaces().stream().anyMatch(s -> LayoutSurface.FLOOR.equals(s.getKey()) && s.getId() != null)) {
@@ -157,7 +191,6 @@ final class LayoutEditor {
         }
         hall.reconcileFloor();
         entityManager.flush();
-        return HallResponse.from(hall);
     }
 
     private Map<String, Section> assignSections(HallLayout hall, UpdateHallSeatsRequest request,
@@ -197,7 +230,9 @@ final class LayoutEditor {
         return sectionsByKey;
     }
 
-    private void configureCanvas(HallLayout hall, UpdateHallSeatsRequest request, int canvasWidth, int canvasHeight) {
+    private void configureCanvas(HallLayout hall, UpdateHallSeatsRequest request) {
+        int canvasWidth = request.layoutWidth();
+        int canvasHeight = request.layoutHeight();
         List<PointItem> stage = request.stagePoints() == null ? hall.getStagePoints() : request.stagePoints();
         StageOutline.validate(stage, canvasWidth, canvasHeight);
         String previousTemplate = hall.getArchitectureTemplate();
