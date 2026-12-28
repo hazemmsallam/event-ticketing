@@ -142,6 +142,7 @@ export function studioFromHall(layout){
     else if(stage&&hallScene){
         if(stage.points.length>=3&&stage.points.length<64)alignBackdrop(stage);
         else orientRig(stage,W,H);
+        stage.o.deckSign=builderDeckSign(stage,hallScene.outline);
     }
     return {W,H,hallScene,groups:groups3d,layoutGroups,venueStyle:viewerData?.baseStyle??layout.venueStyle,arena,
         architectureTemplate:layout.architectureTemplate??viewerData?.architectureTemplate,
@@ -255,6 +256,43 @@ function splitStands(layoutGroups,stands,standSeats,polygon,scene){
         physical.push(platform);
     }
     return physical;
+}
+
+// Hall Builder stores a polygon, not its transient dock().free flag. Test its
+// rear edge against the actual walls, including angled corners and recesses.
+function builderDeckSign({o,path,points},outline){
+    if(!outline?.length||points.length<3)return;
+    const scale=24,eps=.001;
+    if(points.length!==64){ // The circular deck always carries its artwork flat.
+        const [a,b]=points,dx=b.x-a.x,dy=b.y-a.y,w=Math.hypot(dx,dy);
+        if(w<1)return;
+        // Rear edge [0,w] in local pixels, with positive y behind the stage.
+        const wall=outline.map(p=>({x:((p.x-a.x)*dx+(p.y-a.y)*dy)/w,
+                                    y:((p.x-a.x)*dy-(p.y-a.y)*dx)/w}));
+        for(let i=0;i<wall.length;i++){
+            const p=wall[i],q=wall[(i+1)%wall.length],u=q.x-p.x,v=q.y-p.y;
+            const distance=(x,y)=>{
+                const t=Math.max(0,Math.min(1,((x-p.x)*u+(y-p.y)*v)/(u*u+v*v||1)));
+                return Math.hypot(x-p.x-t*u,y-p.y-t*v);
+            };
+            // Free stages have 3.2 m behind the centre. Corner stages touch
+            // the two walls when extended 30 cm backwards along their normal.
+            if(distance(w/2,0)<3.2*scale-eps||distance(0,.3*scale)<eps||distance(w,.3*scale)<eps)return;
+            // On a narrow wall dock() tries progressively deeper placements
+            // until the entire rear edge fits, even on a curved room boundary.
+            if(Math.abs(v)<eps&&Math.max(p.x,q.x)>=0&&Math.min(p.x,q.x)<=w){
+                const step=(p.y/scale-.35)/.4;
+                if(p.y>0&&p.y<6*scale&&Math.abs(step-Math.round(step))<eps)return;
+            }
+        }
+    }
+    // A runway extends the bounding box. Keep the artwork on the main deck.
+    const depth=path.length===8?path[2].y:o.h;
+    const width=Math.min(o.w*.70,depth*.78*16/7),height=width*7/16;
+    const x=o.w/2,y=path.length===35?path[2].y+o.w*.2:depth/2; // semicircular apron
+    if(width>0&&[-1,1].every(i=>[-1,1].every(j=>insideZone(path,{x:x+i*width/2,y:y+j*height/2})))){
+        return {centre:rotate(o,x,y),width,height};
+    }
 }
 
 // Builder stages start with their back edge. Rebase the local polygon

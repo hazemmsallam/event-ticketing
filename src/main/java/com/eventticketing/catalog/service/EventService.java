@@ -15,6 +15,7 @@ import com.eventticketing.catalog.repository.EventRepository;
 import com.eventticketing.common.exception.BusinessRuleException;
 import com.eventticketing.common.exception.ResourceNotFoundException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
@@ -30,6 +31,7 @@ public class EventService {
     private final EventRepository eventRepository;
     private final OrganizerService organizerService;
     private final HallService hallService;
+    private final VenueSchedule schedule;
 
     private final EventSales sales;
     private final Clock clock;
@@ -65,7 +67,8 @@ public class EventService {
         return toResponse(eventRepository.save(event));
     }
 
-    @Transactional
+    // The conflict query must see the publisher that committed while we waited for the venue.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public EventResponse update(Long id, CreateEventRequest request) {
         Event event = lockEvent(id);
         if (!request.endAt().isAfter(request.startAt())) {
@@ -80,6 +83,7 @@ public class EventService {
             String reason = layoutChangeBlock(event);
             if (reason != null) throw new BusinessRuleException(reason);
         }
+        schedule.checkTimeChange(event, request.startAt(), request.endAt());
         event.setName(request.name());
         event.setDescription(request.description());
         event.setCategory(request.category());
@@ -152,7 +156,7 @@ public class EventService {
         return toResponse(event);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public EventResponse updateStatus(Long eventId, EventStatus target) {
         Event event = lockEvent(eventId);
         EventStatus current = event.getStatus();
@@ -167,6 +171,7 @@ public class EventService {
             EventPricingPolicy.requirePricingComplete(event);
             requireTablesWithinLimit(event);
         }
+        schedule.checkStatusChange(event, target);
         event.setStatus(target);
         if (target == EventStatus.CANCELLED) sales.releaseCancelledEventHolds(event);
         return toResponse(event);

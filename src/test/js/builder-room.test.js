@@ -19,7 +19,7 @@ test('flat seating stays assigned to the section without an empty platform overl
     assert.equal(result.groups.find(g=>g.o.standKey).o.surfaceUse,'SEATED');
     assert.equal(result.hallScene.outline.length,4);
 });
-test('the stage screen follows the back edge without moving the deck',()=>{
+test('the stage follows the back edge without moving the deck',()=>{
     const stand={key:'hall-floor',type:'FLAT',points,seatIds:[],tiering:{mode:'FLAT'}};
     for(const degrees of [-90,45,90,180]){
         const angle=degrees*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
@@ -30,6 +30,35 @@ test('the stage screen follows the back edge without moving the deck',()=>{
             const p=rotate(g.o,x,y);
             assert.ok(Math.hypot(p.x-stage[i].x,p.y-stage[i].y)<1e-6);
         });
+    }
+});
+test('an open builder stage carries the sign flat on the main deck after saving',()=>{
+    const stand={key:'hall-floor',type:'FLAT',points,seatIds:[],tiering:{mode:'FLAT'}};
+    const deck=[[-120,-60],[120,-60],[120,60],[-120,60]];
+    const runway=[...deck.slice(0,3),[30,60],[30,160],[-30,160],[-30,60],deck[3]];
+    const disc=Array.from({length:64},(_,i)=>[100*Math.sin(i*Math.PI/32),100*Math.cos(i*Math.PI/32)]);
+    for(const shape of [deck,runway,disc]){
+        const stage=shape.map(([u,v])=>({x:300-v,y:250+u}));
+        const {o}=room(stand,[],stage).groups.find(g=>g.o.kind==='stage');
+        assert.ok(o.deckSign);
+        assert.ok(Math.hypot(o.deckSign.centre.x-300,o.deckSign.centre.y-250)<1e-6);
+        assert.ok(o.deckSign.width<=240&&o.deckSign.height<=120);
+    }
+    // Older generic stages have no builder outline or docking semantics.
+    const ordinary=studioFromHall({layoutWidth:600,layoutHeight:500,seats:[],sections:[],layoutObjects:[],
+        stagePoints:deck.map(([x,y])=>({x:x+300,y:y+250}))});
+    assert.equal(ordinary.groups[0].o.deckSign,undefined);
+});
+test('side walls, recessed walls and corners retain their upright stage screen',()=>{
+    const stand={key:'hall-floor',type:'FLAT',points,seatIds:[],tiering:{mode:'FLAT'}};
+    const corner=.3*24/Math.SQRT2;
+    for(const shape of [
+        [[8.4,370],[8.4,130],[130,130],[130,370]],
+        [[100,104.4],[500,104.4],[500,224.4],[100,224.4]],
+        [[corner,210+corner],[210+corner,corner],[290+corner,80+corner],[80+corner,290+corner]]
+    ]){
+        const {o}=room(stand,[],shape.map(([x,y])=>({x,y}))).groups.find(g=>g.o.kind==='stage');
+        assert.equal(o.deckSign,undefined);
     }
 });
 test('the builder balcony leaves clear space below the slab',()=>{

@@ -195,7 +195,7 @@ class ConcurrentBookingIntegrationTest {
         HallResponse hall = hallService.create(new CreateHallRequest(
                 "Ticket Hall", "1 Main St", true, 1, 3, null, null));
         long event = publishedEvent(organizer, hall, "Numbered", "23");
-        long other = publishedEvent(organizer, hall, "Separate night", "24");
+        long other = publishedEvent(organizer, hall, "Separate night", "24", Instant.now().plus(3, ChronoUnit.DAYS));
         var a = hall.seats().get(0);
         var b = hall.seats().get(1);
         var c = hall.seats().get(2);
@@ -834,7 +834,8 @@ class ConcurrentBookingIntegrationTest {
         var section = hall.sections().getFirst().id();
         var buyer = customer("same-customer-across-shows");
         var shows = List.of(publishedEvent(org, hall, "First", "10"),
-                publishedEvent(org, hall, "Second", "12"), publishedEvent(org, hall, "Third", "15"));
+                publishedEvent(org, hall, "Second", "12", Instant.now().plus(3, ChronoUnit.DAYS)),
+                publishedEvent(org, hall, "Third", "15", Instant.now().plus(4, ChronoUnit.DAYS)));
         int wins = race(shows.size(), n ->
                 reservationService.createBooking(gaOnly(shows.get(n), section, 1), buyer));
         assertThat(wins).isOne();
@@ -1002,16 +1003,89 @@ class ConcurrentBookingIntegrationTest {
         assertThat(eventService.get(event.id()).layoutId()).isEqualTo(blank.id());
     }
 
+    @Test
+    void overlappingDraftsAreAllowedButOnlyOneCanOccupyTheVenueAcrossAllLayouts() {
+        var org = organizerService.create(new CreateOrganizerRequest(
+                "Calendar", "calendar@example.com", "+146")).id();
+        var hall = hallService.create(new CreateHallRequest("Calendar", null, true, 1, 3, null, null));
+        var plan = hallService.get(hallService.createLayout(hall.id(), new CreateHallLayoutRequest("Plan B", false), true).id());
+        var start = Instant.now().truncatedTo(ChronoUnit.SECONDS).plus(5, ChronoUnit.DAYS);
+        var first = publishedEvent(org, hall, "First performance", "25", start);
+        var second = pricedDraft(org, plan, "Alternate layout", "25", start.plusSeconds(1800));
+        assertThatThrownBy(() -> eventService.updateStatus(second, EventStatus.PUBLISHED))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("#" + first + " ");
+        assertThat(eventService.get(second).status()).isEqualTo(EventStatus.DRAFT);
+
+        eventService.updateStatus(first, EventStatus.SOLD_OUT);
+        assertThatThrownBy(() -> eventService.updateStatus(second, EventStatus.SOLD_OUT))
+                .isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> eventService.updateStatus(second, EventStatus.PUBLISHED))
+                .isInstanceOf(ConflictException.class);
+        var other = hallService.create(new CreateHallRequest("Next door", null, true, 1, 3, null, null));
+        publishedEvent(org, other, "Different venue", "30", start);
+        eventService.updateStatus(first, EventStatus.CANCELLED);
+        assertThat(eventService.updateStatus(second, EventStatus.PUBLISHED).status()).isEqualTo(EventStatus.PUBLISHED);
+    }
+
+    @Test
+    void backToBackShowsWorkAndRejectedReschedulesLeaveTheOriginalTimesIntact() {
+        var org = organizerService.create(new CreateOrganizerRequest(
+                "Times", "showtimes@example.com", "+148")).id();
+        var hall = hallService.create(new CreateHallRequest("Calendar times", null, true, 1, 3, null, null));
+        var start = Instant.now().truncatedTo(ChronoUnit.SECONDS).plus(6, ChronoUnit.DAYS);
+        var next = start.plus(2, ChronoUnit.HOURS);
+        var first = publishedEvent(org, hall, "First", "20", start);
+        var second = publishedEvent(org, hall, "Second", "30", next);
+        java.util.function.BiFunction<Instant,Instant,CreateEventRequest> edit = (from, to) ->
+                new CreateEventRequest("Rescheduled", null, null, null, null, false, null,
+                        from, to, org, hall.id(), null);
+        assertThatThrownBy(() -> eventService.update(second, edit.apply(start.minusSeconds(1), next.plusSeconds(1))))
+                .isInstanceOf(ConflictException.class);
+        assertThat(eventService.get(second).startAt()).isEqualTo(next);
+        assertThat(eventService.get(second).name()).isEqualTo("Second");
+        eventService.updateStatus(first, EventStatus.SOLD_OUT);
+        assertThatThrownBy(() -> eventService.update(first, edit.apply(start, next.plusSeconds(1))))
+                .isInstanceOf(ConflictException.class);
+        assertThat(eventService.get(first).endAt()).isEqualTo(next);
+        assertThat(eventService.update(first, edit.apply(start.plusSeconds(1), next)).startAt())
+                .isEqualTo(start.plusSeconds(1));
+        eventService.updateStatus(first, EventStatus.DRAFT);
+        eventService.update(second, edit.apply(start, next));
+    }
+
+    @Test
+    void concurrentPublishesForTheSameVenueHaveExactlyOneWinner() throws Exception {
+        var org = organizerService.create(new CreateOrganizerRequest(
+                "Race", "venue-race@example.com", "+149")).id();
+        var hall = hallService.create(new CreateHallRequest("Race venue", null, true, 1, 3, null, null));
+        var copy = hallService.get(hallService.createLayout(hall.id(), new CreateHallLayoutRequest("Evening", false), true).id());
+        var start = Instant.now().plus(7, ChronoUnit.DAYS);
+        var ids = new ArrayList<Long>();
+        for (int i = 0; i < 6; i++) {
+            ids.add(pricedDraft(org, i % 2 == 0 ? hall : copy, "Show " + i, "40", start));
+        }
+        assertThat(race(ids.size(), i -> eventService.updateStatus(ids.get(i), EventStatus.PUBLISHED))).isOne();
+        assertThat(ids.stream().map(eventService::get).filter(e -> e.status() == EventStatus.PUBLISHED)).hasSize(1);
+    }
+
     /** An event on a single-section hall, priced and published. */
     private Long publishedEvent(Long organizerId, HallResponse hall, String name, String price) {
-        Instant start = Instant.now().plus(2, ChronoUnit.DAYS);
+        return publishedEvent(organizerId, hall, name, price, Instant.now().plus(2, ChronoUnit.DAYS));
+    }
+
+    private Long publishedEvent(Long organizerId, HallResponse hall, String name, String price, Instant start) {
+        Long id = pricedDraft(organizerId, hall, name, price, start);
+        eventService.updateStatus(id, EventStatus.PUBLISHED);
+        return id;
+    }
+
+    private Long pricedDraft(Long organizerId, HallResponse hall, String name, String price, Instant start) {
         Long eventId = eventService.create(new CreateEventRequest(
                 name, "desc", "Music", null, null, false, null,
                 start, start.plus(2, ChronoUnit.HOURS),
-                organizerId, hall.id(), null)).id();
+                organizerId, hall.hallId(), null, null, null, hall.id())).id();
         eventService.setPricing(eventId, new SetEventPricingRequest(List.of(
                 new PricingItem(hall.sections().get(0).id(), new BigDecimal(price)))));
-        eventService.updateStatus(eventId, EventStatus.PUBLISHED);
         return eventId;
     }
 

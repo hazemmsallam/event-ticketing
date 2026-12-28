@@ -30,9 +30,10 @@ export function hallProps({part,boxIn,rod,tube,ball,M,height}) {
 
 }
 
-export function build({THREE:T,root,sections,surfaces,keep,request}) {
-    const note=[...sections.map(g=>g.o),...surfaces].find(o=>o.source?.hallScene);
-    const scene=note?.source.hallScene;
+export function build({THREE:T,root,sections=[],surfaces=[],keep,request,hallScene}) {
+    // A room can have no inventory. Older previews still attach it to the first section.
+    const scene=hallScene??sections.find(g=>g.o.source?.hallScene)?.o.source.hallScene
+        ??surfaces.find(o=>o.source?.hallScene)?.source.hallScene;
     if (!scene?.outline?.length) return;
     const scale=24, look=looks[scene.look]||looks.classic;
     function tile(data) {

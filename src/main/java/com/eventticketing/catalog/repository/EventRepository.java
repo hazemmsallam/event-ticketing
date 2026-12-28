@@ -16,6 +16,15 @@ public interface EventRepository extends JpaRepository<Event, Long> {
 
     boolean existsByLayoutId(Long id);
 
+    /** Endpoints may touch. Return one stable conflict without loading event or seat graphs. */
+    @Query("""
+            select min(e.id) from Event e
+            where e.layout.venue.id = :venueId and e.id <> :eventId
+            and e.status in :statuses and e.startAt < :endAt and e.endAt > :startAt
+            """)
+    Optional<Long> conflictingEvent(Long venueId, Long eventId, Collection<EventStatus> statuses,
+                                    Instant startAt, Instant endAt);
+
     List<Event> findByStatusInAndEndAtAfterOrderByStartAtAsc(Collection<EventStatus> statuses, Instant now);
 
     /**

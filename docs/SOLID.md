@@ -65,6 +65,20 @@ Deleting the last seated surface used to send the same empty seat list as a brok
 
 [HallServiceTest](../src/test/java/com/eventticketing/catalog/service/HallServiceTest.java) covers confirmations, protected seats and surviving sections. [ConcurrentBookingIntegrationTest](../src/test/java/com/eventticketing/reservation/ConcurrentBookingIntegrationTest.java) exercises MySQL constraints, reloading an empty layout, rollback of event prices and the subsequent booking of the original chair.
 
+## Venue calendar
+
+All layouts of a physical hall share its calendar. [EventService](../src/main/java/com/eventticketing/catalog/service/EventService.java) creates drafts without reserving a time. [VenueSchedule](../src/main/java/com/eventticketing/catalog/service/VenueSchedule.java) runs when an event enters the published or sold-out state from a draft and when a live event changes its times. Canceled events and drafts do not block another show. Intervals include the start and exclude the end, so consecutive shows may meet at exactly the same instant. Existing schedules are left untouched when editing unrelated details.
+
+The transaction locks the event first. Before authorizing the time, `HallLayoutRepository.lockVenueSchedule` locks the physical venue row. `EventRepository.conflictingEvent` uses a read-committed query across every layout of that venue, excluding the event being edited. This lets a waiting publisher see a competing commit without locking another publisher's event row. Keep the public update and status operations at `READ_COMMITTED`. A conflict returns HTTP 409 with the other event ID before any hold cutoff changes. Direct database writes bypass this application policy.
+
+Tests in [ConcurrentBookingIntegrationTest](../src/test/java/com/eventticketing/reservation/ConcurrentBookingIntegrationTest.java) cover concurrent publishing, cloned layouts, matching times at different venues, adjacent intervals, rejected rescheduling, cancellation and returning an event to draft.
+
+## Custom hall rendering
+
+- [studio-link.js](../viewer/v1/studio-link.js) infers open decks from their saved polygon and the room outline. Keep the 24 pixels per metre scale and docking offsets aligned with the builder. The transient builder flag is absent in older saved layouts. [venue-core.js](../viewer/v1/venue-core.js) places the artwork flat on a free deck, keeps the upright backdrop at a wall and leaves separately placed screens alone.
+- [stage-guide.js](../viewer/v1/stage-guide.js) clips viewer directions against the room outline. Inside mode chooses an in-room starting position, checks for protruding walls in front of a free stage and targets the deck. The fallback also handles a room without a stage. [custom-hall-v1.js](../viewer/v1/plugins/custom-hall-v1.js) can draw an empty room from scene data even without sections.
+- Run `node --test src/test/js/*.test.js viewer/mobile-profiles.test.cjs` and inspect an actual WebGL render for open and wall stages, a concave room and an empty room. Regenerate the tracked mobile bundles before signing. Local source previews and the independently signed mobile release are separate steps.
+
 ## Viewer delivery and signing
 
 - [ViewerBundle](../src/main/java/com/eventticketing/catalog/dto/ViewerBundle.java) and [the Node profile reader](../viewer/mobile-profiles.cjs) consume [profiles-v1.json](../src/main/resources/venue-viewer/profiles-v1.json). Both [the packer](../viewer/pack-mobile.cjs) and the server need the registry. The independent [signer](../viewer/sign-mobile.cjs) restricts which assets are eligible.

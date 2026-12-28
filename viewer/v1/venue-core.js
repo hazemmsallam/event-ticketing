@@ -4,7 +4,7 @@ import {RoundedBoxGeometry} from './vendor/three/RoundedBoxGeometry.js';
 import {studioFromHall,rotate,insideZone,usesBallroom} from './studio-link.js';
 import {admissionPanels} from './seating-tiers.js';
 import {selectionModel,sectionTaps,pickedSeat} from './seat-input.js';
-import {nearestSeatId,seatedPose,standingPose} from './stage-guide.js';
+import {nearestSeatId,seatedPose,standingPose,hallEntry} from './stage-guide.js';
 import {theatreView,ammanPlan,buildBalconies} from './amman-theatre.js';
 
 const byId=id=>document.getElementById(id);
@@ -349,9 +349,30 @@ export function planVenue(layout){
     return {studio,theatre,auditorium,ballroom,kind,plugin};
 }
 
+export function initialHallView(studio,customRoom,depth=studio.H){
+    const {groups,W,H,arena}=studio;
+    const platform=groups.find(g=>g.o.kind==='stage'),stage=platform?.o;
+    const aim=stage?(stage.deckSign?.centre??rotate(stage,stage.w/2,stage.h*.22)):{x:W/2,y:H*.16};
+    const angle=(stage?.angle||0)*Math.PI/180;
+    if(customRoom){
+        const entry=hallEntry(customRoom.outline,stage?aim:null,-angle,32,{
+            preferredDistance:stage?.deckSign ? Math.max(stage.w,stage.h) : 0,
+            sightPoints:stage?.deckSign ? platform.points : [],
+            clear:(x,y)=>!platform||!insideZone(platform.points,{x,y})
+        });
+        if(entry)return entry;
+    }
+    const dx=-Math.sin(angle),dz=Math.cos(angle);
+    const travel=Math.min(Math.abs(dx)<1e-6?Infinity:((dx>0?W-32:32)-aim.x)/dx,
+        Math.abs(dz)<1e-6?Infinity:((dz>0?depth-32:32)-aim.y)/dz);
+    const distance=arena?travel*.76:travel;
+    return {x:aim.x+distance*dx,y:aim.y+distance*dz,aim};
+}
+
 export function openVenue(host,layout,events,plan,modules){
     const {studio,theatre,auditorium,ballroom}=plan;
     const {W,H,groups,layoutGroups,venueStyle,arena}=studio;
+    const customRoom=plan.plugin==='custom-hall'&&studio.hallScene?.outline?.length>=3?studio.hallScene:null;
     const {buildBallroom,ballroomHeight,openTheatre,restoreWingSurfaces,
         auditoriumShell,buildAuditoriumAccess,velvet}=modules;
     const appearance=venueAppearance(venueStyle,studio.appearance);
@@ -575,9 +596,17 @@ export function openVenue(host,layout,events,plan,modules){
     }
     function walk(forward=0,sideways=0){
         const eye=camera.position;
-        eye.x=T.MathUtils.clamp(eye.x+forward*Math.sin(yaw)+sideways*Math.cos(yaw),22,W-22);
-        eye.z=T.MathUtils.clamp(eye.z-forward*Math.cos(yaw)+sideways*Math.sin(yaw),22,(room?.depth??H)-22);
+        const x=eye.x+forward*Math.sin(yaw)+sideways*Math.cos(yaw);
+        const z=eye.z-forward*Math.cos(yaw)+sideways*Math.sin(yaw);
+        if(customRoom){
+            // Clamping to the canvas can move a valid entry out of a narrow room.
+            if(insideZone(customRoom.outline,{x,y:z})){eye.x=x;eye.z=z;}
+        }else{
+            eye.x=T.MathUtils.clamp(x,22,W-22);
+            eye.z=T.MathUtils.clamp(z,22,(room?.depth??H)-22);
+        }
         eye.y=groundAt(eye.x,eye.z)+(room?.eyes?.standing??(theatre?65:70));
+        if(customRoom?.height)eye.y=Math.min(eye.y,customRoom.height*24-8);
         turn();
     }
     function face(x,z){
@@ -610,15 +639,9 @@ export function openVenue(host,layout,events,plan,modules){
                 walk();return;
             }
         }
-        const stage=groups.find(g=>g.o.kind==='stage')?.o;
-        const center=stage?rotate(stage,stage.w/2,stage.h*.22):{x:W/2,y:H*.16};
-        const angle=(stage?.angle||0)*Math.PI/180;
-        const dx=-Math.sin(angle),dz=Math.cos(angle);
-        const travel=Math.min(Math.abs(dx)<1e-6?Infinity:((dx>0?W-32:32)-center.x)/dx,
-            Math.abs(dz)<1e-6?Infinity:((dz>0?(room?.depth??H)-32:32)-center.y)/dz);
-        const distance=arena?travel*.76:travel;
-        camera.position.set(center.x+distance*dx,70,center.y+distance*dz);
-        face(center.x,center.y);
+        const entry=initialHallView(studio,customRoom,room?.depth??H);
+        camera.position.set(entry.x,70,entry.y);
+        face(entry.aim.x,entry.aim.y);
     }
     function listen(name,fn){
         host.addEventListener(name,fn,{signal:navEvents.signal,passive:false});
@@ -792,13 +815,8 @@ export function openVenue(host,layout,events,plan,modules){
         const root=new T.Group();
         scene.add(root);
         const surfaces=groups.map(g=>g.o);
-        // The v1 plugin reads room metadata from a source object. The first
-        // priced section can be absent on vacant or fully split layouts.
-        if(plan.plugin==='custom-hall'&&studio.hallScene&&surfaces.length){
-            surfaces[0]={...surfaces[0],source:{...surfaces[0].source,hallScene:studio.hallScene}};
-        }
         room=modules.buildPlugin({THREE:T,root,keep,width:W,height:H,ceiling,appearance,
-            stagePoints:layout.stagePoints??[],surfaces,
+            stagePoints:layout.stagePoints??[],surfaces,hallScene:customRoom,
             scene,renderer,request,sections,furniture,label,targets,blockers,chairs,isAdmission})??null;
         if(!room)return false;
         stageAim=room.aim;pendants=room.pendants;
@@ -862,8 +880,8 @@ export function openVenue(host,layout,events,plan,modules){
         floor.wrapS=floor.wrapT=T.RepeatWrapping;const pitch=212;floor.repeat.set(W/pitch,H/pitch);
         const floorMat=keep(new T.MeshStandardMaterial(auditorium?{color:finish?.trim??0xffebcb,roughness:.84}:
             arena?{color:finish?.arena??0x34313c,roughness:.48}:{map:floor,roughness:.67}));
-        const shapedFloor=plan.plugin==='custom-hall' && studio.hallScene?.outline?.length>=3;
-        if(!auditorium&&!shapedFloor)add(box,floorMat,W/2,-6,H/2,W,12,H);
+        const useDefaultFloor=!auditorium&&!customRoom;
+        if(useDefaultFloor)add(box,floorMat,W/2,-6,H/2,W,12,H);
         // Feathered ambient shadows under the room and under each furniture group.
         const shade=document.createElement('canvas');shade.width=shade.height=128;
         const sc=shade.getContext('2d'),fade=sc.createRadialGradient(64,64,4,64,64,64);
@@ -875,8 +893,8 @@ export function openVenue(host,layout,events,plan,modules){
         const ac=ambient.getContext('2d');ac.shadowColor='#6d50384f';ac.shadowBlur=18;ac.shadowOffsetY=6;
         ac.fillStyle='#977756';ac.fillRect(38,38,436,436);
         const base=keep(new T.MeshBasicMaterial({map:keep(new T.CanvasTexture(ambient)),transparent:true,depthWrite:false}));
-        if(!auditorium&&!shapedFloor)add(plane,base,W/2,-12.8,H/2,W*512/436,1,H*512/436);
-        if(!auditorium&&!shapedFloor)for(const offset of [13,18]){
+        if(useDefaultFloor)add(plane,base,W/2,-12.8,H/2,W*512/436,1,H*512/436);
+        if(useDefaultFloor)for(const offset of [13,18]){
             for(const z of [offset,H-offset])add(box,gold,W/2,.16,z,W-2*offset,.28,1.4);
             for(const x of [offset,W-offset])add(box,gold,x,.16,H/2,1.4,.28,H-2*offset);
         }
@@ -1098,6 +1116,18 @@ export function openVenue(host,layout,events,plan,modules){
                     add(cylinder,bulb,x,25.5,z,3.4,2,3.4);
                     add(plane,halo,x,26.6,z,18,1,18);
                 }
+            }
+            if(o.deckSign){
+                // Open stages are viewed from every side. Keep the sign on the
+                // deck, without adding a vertical screen, posts or rear truss.
+                const {centre,width,height}=o.deckSign;
+                const face=keep(new T.MeshBasicMaterial({map:art.backdrop(o.name)}));
+                const sign=new T.Mesh(keep(new T.PlaneGeometry(width,height).rotateX(-half)),face);
+                sign.position.set(centre.x,25,centre.y);
+                sign.rotation.y=-o.angle*Math.PI/180;
+                scene.add(sign);
+                stageAim=toWorld(centre,25);
+                return;
             }
             // Find a continuous span on the actual polygon, even for concave stages.
             let span=0,left=0,row=0;

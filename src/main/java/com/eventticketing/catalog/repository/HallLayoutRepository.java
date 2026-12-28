@@ -1,6 +1,7 @@
 package com.eventticketing.catalog.repository;
 
 import com.eventticketing.catalog.domain.HallLayout;
+import com.eventticketing.catalog.domain.Venue;
 import com.eventticketing.catalog.dto.HallLayoutResponse;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -12,6 +13,11 @@ import java.util.List;
 import java.util.Optional;
 
 public interface HallLayoutRepository extends JpaRepository<HallLayout, Long> {
+    /** All layouts of a physical hall compete for the same time slots. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select v from Venue v where v.id = :venueId")
+    Optional<Venue> lockVenueSchedule(Long venueId);
+
     @Lock(LockModeType.PESSIMISTIC_READ)
     @Query("select a from ArchitectureTemplate a where a.code = :code")
     Optional<com.eventticketing.catalog.domain.ArchitectureTemplate> lockTemplate(String code);
