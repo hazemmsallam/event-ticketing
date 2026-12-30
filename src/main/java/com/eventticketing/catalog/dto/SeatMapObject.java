@@ -69,7 +69,7 @@ public sealed interface SeatMapObject permits LayoutObjectResponse, SeatMapObjec
                     || !settings.isEmpty() || appearance != null || !stands.isEmpty()) {
                 objects.add(new SeatingTiers(new TierData(settings, appearance, stands, hall.getArchitectureTemplate(), hall.getVenueStyle(),
                         hall.rendererKey(), hall.rendererVersion(), hall.getStadiumMedia(), hall.getStadiumDesign(),
-                        hall.getHallDesign() == null ? null : hall.getHallDesign().viewerScene())));
+                        mobileScene(hall))));
             }
         } else if (hall.getHallDesign() != null) {
             var scene = hall.getHallDesign().scene();
@@ -79,6 +79,24 @@ public sealed interface SeatMapObject permits LayoutObjectResponse, SeatMapObjec
                     null, null, null, null, null, outline)));
         }
         return objects;
+    }
+
+    /** Flutter forwards table IDs and viewerData, but leaves out the builder's table keys. */
+    private static HallDesign.Scene mobileScene(HallLayout hall) {
+        var design = hall.getHallDesign();
+        if (design == null) return null;
+        var scene = design.viewerScene();
+        var finishes = scene.finishes();
+        if (finishes == null || finishes.tables() == null || finishes.tables().isEmpty()) return scene;
+        var tables = new LinkedHashMap<String, HallFinishes.Material>();
+        for (var table : hall.getTables()) {
+            if (table.getId() == null || table.getTableKey() == null) continue;
+            var material = finishes.tables().get(table.getTableKey());
+            if (material != null) tables.put("table:" + table.getId(), material);
+        }
+        var mobile = new HallFinishes(finishes.base(), finishes.sections(), finishes.seats(), tables, finishes.lights());
+        return new HallDesign.Scene(scene.look(), scene.height(), scene.outline(), scene.props(), scene.textures(),
+                scene.chairShapes(), scene.treadFrames(), mobile);
     }
 
     record StandView(String key, String name, List<PointItem> points, SectionTiering tiering, List<Long> seatIds,

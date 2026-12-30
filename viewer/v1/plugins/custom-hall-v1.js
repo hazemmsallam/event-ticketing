@@ -1,6 +1,7 @@
 // The builder and the booking viewer use the same prop geometry, in metres.
 // Layout positions are already transformed into pixels by hall-builder-layout.js.
 export const version=1;
+export {finishLayout} from './finishes-v1.js';
 export const looks={
   classic:{wall:0xeadfc9,base:0x9a6b3f,trim:0x8a5c34,post:0xdccdb0,deck:0x54443a,roof:0xf3ecdf,cloth:0x8f3a44,sky:.8},
   luxe:{wall:0xf6efe2,base:0xe2d0ab,trim:0xc39a45,post:0xd8bd83,deck:0x6a4a52,roof:0xfaf6ee,cloth:0xb98d5a,sky:.84},

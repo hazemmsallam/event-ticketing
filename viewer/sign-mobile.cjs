@@ -7,6 +7,7 @@ const assets = [
     'index.html', 'viewer.css', 'bridge.js', 'viewer.js', 'mobile-core.js',
     'mobile-roman.js', 'mobile-auditorium.js', 'mobile-ballroom.js',
     'plugins/custom-hall-v1.js', 'plugins/custom-stadium-v1.js',
+    'plugins/banquet-kit-v1.js', 'plugins/banquet-shapes-v1.js', 'plugins/finishes-v1.js',
     'plugins/stadium-screen-v1.js', 'plugins/stadium-v1.js',
     ...'carpet ceiling deck facade flowers homes-light homes leaves linen rubble setting stage stone-n stone walls'
         .split(' ').map(name => 'venue/'+name+'.webp')

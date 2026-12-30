@@ -127,10 +127,17 @@ public record HallDesign(
                             @NotNull @Pattern(regexp="round|square|armchair") String> chairShapes,
                         @JsonInclude(JsonInclude.Include.NON_EMPTY)
                         @Size(max=500) Map<@Pattern(regexp="hall-[a-z0-9-]{1,59}") String,
-                            @NotNull @Valid TreadFrame> treadFrames) {
+                            @NotNull @Valid TreadFrame> treadFrames,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) @Valid HallFinishes finishes) {
         public Scene(String look, double height, List<PointItem> outline, List<Prop> props,
                      Map<String, String> textures, Map<String, String> chairShapes) {
             this(look, height, outline, props, textures, chairShapes, null);
+        }
+
+        public Scene(String look, double height, List<PointItem> outline, List<Prop> props,
+                     Map<String, String> textures, Map<String, String> chairShapes,
+                     Map<String, TreadFrame> treadFrames) {
+            this(look, height, outline, props, textures, chairShapes, treadFrames, null);
         }
 
         // Only small JPEG tiles travel with the scene. No external URLs or SVG.
@@ -157,7 +164,7 @@ public record HallDesign(
 
     public HallDesign withTreadFrames(Map<String, TreadFrame> frames) {
         var updated = new Scene(scene.look(), scene.height(), scene.outline(), scene.props(),
-                scene.textures(), scene.chairShapes(), frames);
+                scene.textures(), scene.chairShapes(), frames, scene.finishes());
         return new HallDesign(version, revision, state, ring, sections, updated);
     }
 
@@ -170,7 +177,8 @@ public record HallDesign(
                 shapes.put(name, options.chairShape());
             }
         });
-        return new Scene(scene.look(), scene.height(), scene.outline(), scene.props(), scene.textures(), shapes);
+        return new Scene(scene.look(), scene.height(), scene.outline(), scene.props(), scene.textures(),
+                shapes, scene.treadFrames(), scene.finishes());
     }
 
     public HallDesign architecture() {

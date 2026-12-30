@@ -75,11 +75,11 @@ export function applyVenueLighting(scene,{lighting,intensity}){
 
 const orange=new T.Color(0xff831e),grey=new T.Color(0x868686);
 export function paintSeatBatch(mesh,seatState,chairs,frameTone,upholstery){
-    const {ids,frame}=mesh.userData;
+    const {ids,frame,tints}=mesh.userData;
     ids.forEach((id,i)=>{
         const status=seatState.status(id);
         mesh.setColorAt(i,status==='selected'?orange:status==='unavailable'?grey:
-            frame?frameTone:upholstery??chairs.get(id).color);
+            tints?.[i]??(frame?frameTone:upholstery??chairs.get(id).color));
     });
     if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
 }
@@ -327,7 +327,7 @@ export function loadPlugin(key){
     const path='./plugins/'+key+'-v1.js';
     return import(path).then(module=>{
         if(module.version!==1||typeof module.build!=='function')throw Error('Unsupported renderer');
-        return {buildPlugin:module.build};
+        return {buildPlugin:module.build,finishLayout:module.finishLayout};
     });
 }
 
@@ -379,7 +379,7 @@ export function openVenue(host,layout,events,plan,modules){
     const {palette,finish,lighting,stage,trim:gold}=appearance;
     const cream=palette.trim;
     if(auditorium)restoreWingSurfaces(groups);
-    let room=null,hall=null;
+    let room=null,hall=null,finishDetail;
     const canvas=document.createElement('canvas');
     const gl=canvas.getContext('webgl2',{antialias:true,alpha:true});
     if(!gl)throw Error('WebGL unavailable');
@@ -456,6 +456,7 @@ export function openVenue(host,layout,events,plan,modules){
                 const viewWidth=host.clientWidth,viewHeight=host.clientHeight;
                 const pixel=2*Math.tan(camera.fov*Math.PI/360)/viewHeight;
                 (room??hall)?.updateDetail?.(camera.position,pixel,{camera,eyeLevel,top});
+                finishDetail?.(camera,pixel);
                 if(ballroom||auditorium||room){
                     // Keep depth precision for the whole room, not only when far outside it.
                     const near=eyeLevel?room?.near??1:Math.max(4,(camera.position.y-ceiling-20)*.6);
@@ -728,7 +729,7 @@ export function openVenue(host,layout,events,plan,modules){
             const depth=t.d||t.h,p=rotate(o,t.renderCenterX??(t.x+t.w/2),t.y+depth/2);
             const center=centers.get(t.rowLabel);
             const angle=center?Math.atan2(p.x-center.x,p.y-center.y):-(o.angle+(t.renderRotation??t.rotation??0))*Math.PI/180;
-            furniture.push({p,t,depth,angle,color:o.color,chairShape:hallChairShapes?.[o.name]});
+            furniture.push({p,t,depth,angle,color:o.color,chairShape:hallChairShapes?.[o.name],owner:o});
         }
     }
     }
@@ -1168,6 +1169,8 @@ export function openVenue(host,layout,events,plan,modules){
                     add(box,0x1f1921,speaker.x,38+j*18,speaker.y,14,17,14,angle);
                 }
             }
+            // In a customised room the builder owns every directed light.
+            if(customRoom?.finishes?.base)return;
             const rig=143;
             add(box,0x332b36,mid.x,rig,mid.y,span*.94,3,4,angle);
             const count=Math.max(3,Math.min(9,Math.floor(span/75)));
@@ -1353,7 +1356,11 @@ export function openVenue(host,layout,events,plan,modules){
         const fabric=keep(new T.MeshStandardMaterial({roughness:.85}));
         const trim=keep(new T.MeshStandardMaterial({metalness:.32,roughness:.34}));
         const bead=keep(new T.TorusGeometry(.435,.018,5,24)),row=[];
-        for(const {p,t,angle:a,color,depth,chairShape} of furniture){
+        if(customRoom?.finishes?.base&&modules.finishLayout){
+            finishDetail=modules.finishLayout({THREE:T,root:scene,keep,request,finishes:customRoom.finishes,
+                furniture,targets,chairs,tableSurfaces,label,blockers,tableTarget,box,cylinder,
+                contact:(x,y,z,w,d,a)=>add(plane,contact,x,y,z,w,1,d,a)});
+        }else for(const {p,t,angle:a,color,depth,chairShape} of furniture){
             const {x,y:z}=p,w=t.renderWidth??t.w;
             if(t.shape){
                 const base=t.elevation||0;

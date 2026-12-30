@@ -72,7 +72,12 @@
       "key": "custom-hall",
       "assets": [
         "venue/linen.webp",
-        "plugins/custom-hall-v1.js"
+        "plugins/custom-hall-v1.js",
+        "plugins/banquet-kit-v1.js",
+        "plugins/banquet-shapes-v1.js",
+        "plugins/finishes-v1.js",
+        "venue/flowers.webp",
+        "venue/setting.webp"
       ]
     }
   ]

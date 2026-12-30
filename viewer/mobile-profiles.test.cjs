@@ -19,7 +19,8 @@ test('v1 bundles keep the existing profile names and byte entry order', () => {
         roman: [...scene, 'mobile-roman.js', ...textures('deck homes-light homes leaves rubble stone-n stone')],
         stadium: [...stadium, 'plugins/stadium-v1.js'],
         'custom-stadium': [...stadium, 'plugins/custom-stadium-v1.js'],
-        'custom-hall': [...standard, 'plugins/custom-hall-v1.js']
+        'custom-hall': [...standard, 'plugins/custom-hall-v1.js','plugins/banquet-kit-v1.js',
+            'plugins/banquet-shapes-v1.js','plugins/finishes-v1.js',...textures('flowers setting')]
     });
 });
 
